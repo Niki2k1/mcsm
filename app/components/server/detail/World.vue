@@ -106,17 +106,51 @@
           title="Chunky is installing"
           description="The server is downloading Chunky on this boot. Pre-generation can start as soon as it's loaded — usually under a minute."
         />
+        <UAlert
+          v-if="dimensionDiscoveryError"
+          icon="i-heroicons-exclamation-triangle"
+          color="warning"
+          variant="soft"
+          title="BlueMap dimension discovery unavailable"
+          description="BlueMap could not provide its dimensions. Standard choices and custom dimension IDs are still available; use Refresh dimensions to retry."
+        />
 
         <!-- Setup controls (no active task) -->
         <div v-if="!hasActiveTask" class="flex flex-wrap items-end gap-4">
-          <UFormField label="Dimension">
-            <USelectMenu
-              v-model="dimensionChoice"
-              :items="dimensionOptions"
-              value-key="value"
-              :disabled="starting"
-              class="w-52"
-            />
+          <UFormField
+            label="Dimension"
+            help="Standard dimensions and custom IDs work without BlueMap. Refresh to reload BlueMap's dimension list when available."
+            class="w-full"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <USelectMenu
+                v-model="dimensionChoice"
+                :items="dimensionOptions"
+                value-key="value"
+                :search-input="{ placeholder: 'Search dimensions...' }"
+                :filter-fields="['label', 'value']"
+                :disabled="starting"
+                :ui="{
+                  value:
+                    'whitespace-normal wrap-anywhere text-left overflow-visible text-clip',
+                  itemLabel:
+                    'whitespace-normal wrap-anywhere overflow-visible text-clip',
+                  content: 'max-w-[calc(100vw-2rem)]',
+                }"
+                class="w-full sm:w-[min(100%,40rem)]"
+              />
+              <UButton
+                icon="i-heroicons-arrow-path-20-solid"
+                color="neutral"
+                variant="soft"
+                :loading="dimensionDiscoveryStatus === 'pending'"
+                :disabled="starting"
+                class="shrink-0"
+                @click="refreshDimensions()"
+              >
+                Refresh dimensions
+              </UButton>
+            </div>
           </UFormField>
           <UFormField
             v-if="dimensionChoice === 'custom'"
@@ -387,6 +421,15 @@ const { data: status, refresh } = useFetch<PregenStatus>(
   () => `/api/server/${id.value}/pregen/status`,
   { retry: false }
 );
+const {
+  data: discoveredDimensions,
+  error: dimensionDiscoveryError,
+  status: dimensionDiscoveryStatus,
+  refresh: refreshDimensions,
+} = useFetch<{ dimensions: string[] }>(
+  () => `/api/server/${id.value}/pregen/dimensions`,
+  { retry: false }
+);
 
 // Region files are listed by a helper container, so this is fetched once and
 // on state changes rather than with every status poll; the live stream covers
@@ -471,13 +514,21 @@ const stateBadge = computed(() => {
 
 // --- Setup form ---------------------------------------------------------------
 
-const dimensionOptions = [
+const availableDimensions = computed(() => [
   ...PREGEN_DIMENSIONS,
+  ...(discoveredDimensions.value?.dimensions ?? [])
+    .filter(
+      (dimension) => !PREGEN_DIMENSIONS.some((item) => item.value === dimension)
+    )
+    .map((dimension) => ({ label: dimension, value: dimension })),
+]);
+const dimensionOptions = computed(() => [
+  ...availableDimensions.value,
   { label: "Custom dimension", value: "custom" },
-];
+]);
 const dimensionChoice = computed({
   get: () =>
-    PREGEN_DIMENSIONS.some((item) => item.value === form.dimension)
+    availableDimensions.value.some((item) => item.value === form.dimension)
       ? form.dimension
       : "custom",
   set: (value: string) => {

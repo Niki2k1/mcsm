@@ -10,11 +10,14 @@ import {
   reconcilePregenTask,
   pregenWorld,
   pregenRegionRoot,
+  stripMinecraftFormatting,
 } from "../../server/utils/pregen";
 import type { PregenTask } from "../../server/utils/pregen";
 import { demuxDockerLogs } from "../../server/utils/dockerLogs";
 import * as v from "valibot";
 import { pregenDimensionSchema } from "../../server/schema/pregen.schema";
+import { parseBluemapDimensions } from "../../server/utils/bluemap";
+import type { H3Event } from "h3";
 
 vi.mock(
   "#shared/utils/pregenDimensions",
@@ -72,6 +75,7 @@ beforeEach(async () => {
     completedAt: null,
   };
   vi.stubGlobal("recordActivity", recordActivity);
+  vi.stubGlobal("stripMinecraftFormatting", stripMinecraftFormatting);
   vi.stubGlobal("updateBluemapAfterPregen", vi.fn());
   vi.stubGlobal(
     "createError",
@@ -372,6 +376,91 @@ describe("Chunky reconciliation", () => {
       "example:orbit/moon",
     ])("accepts dimension ID %s", (dimension) => {
       expect(v.parse(pregenDimensionSchema, dimension)).toBe(dimension);
+    });
+
+    describe("BlueMap dimension discovery", () => {
+      async function discover(
+        running: boolean,
+        chunky: boolean,
+        bluemap: boolean
+      ) {
+        vi.stubGlobal(
+          "defineEventHandler",
+          (handler: (event: H3Event) => unknown) => handler
+        );
+        vi.stubGlobal("getValidatedRouterParams", async () => ({
+          id: "mc-test",
+        }));
+        vi.stubGlobal("serverTypeSupportsPregen", () => true);
+        vi.stubGlobal("hasChunky", () => chunky);
+        vi.stubGlobal("hasBluemap", () => bluemap);
+        vi.stubGlobal("parseBluemapDimensions", parseBluemapDimensions);
+        vi.stubGlobal("useDocker", () => ({
+          getServer: async () => ({ running, config: { type: "FORGE" } }),
+        }));
+        const { default: handler } =
+          await import("../../server/api/server/[id]/pregen/dimensions.get");
+        return handler({} as H3Event);
+      }
+
+      it.each([
+        [false, true, true],
+        [true, false, true],
+        [true, true, false],
+      ])(
+        "skips discovery without a running server and both integrations",
+        async (running, chunky, bluemap) => {
+          expect(await discover(running, chunky, bluemap)).toEqual({
+            dimensions: [],
+          });
+          expect(withRcon).not.toHaveBeenCalled();
+        }
+      );
+
+      it("queries the read-only BlueMap maps command when both integrations are present", async () => {
+        const send = vi.fn(
+          async () => "Maps loaded by BlueMap:\n   World: world#ad_astra:mars"
+        );
+        withRcon.mockImplementation(async (_event, _id, callback) =>
+          callback({ send })
+        );
+        expect(await discover(true, true, true)).toEqual({
+          dimensions: ["ad_astra:mars"],
+        });
+        expect(send).toHaveBeenCalledExactlyOnceWith("bluemap maps");
+      });
+
+      it("extracts, validates and deduplicates dimension IDs independently of map names", () => {
+        expect(
+          parseBluemapDimensions(
+            "§aMaps loaded by BlueMap:§r\n" +
+              " - renamed-map (Mars)\n\u00a0\u00a0\u00a0World: world#ad_astra:mars\n   Last Update: -\n" +
+              " - custom-view (Another view)\n   World: world#ad_astra:mars\n" +
+              " - default (Overworld)\n   World: world#minecraft:overworld\n" +
+              " - orbit (Moon)\n   World: world#example:orbit/moon\n"
+          )
+        ).toEqual([
+          "ad_astra:mars",
+          "example:orbit/moon",
+          "minecraft:overworld",
+        ]);
+      });
+
+      it("accepts an explicitly empty map list", () => {
+        expect(parseBluemapDimensions("Maps loaded by BlueMap:\n")).toEqual([]);
+      });
+
+      it.each([
+        "Unknown command",
+        "Maps loaded by BlueMap:\n - renamed-map (Mars)",
+        "Maps loaded by BlueMap:\n   World: world#example:../outside",
+        "Maps loaded by BlueMap:\n   World: unknown-world-format",
+      ])(
+        "rejects unsupported or invalid metadata instead of inventing dimension IDs",
+        (response) => {
+          expect(() => parseBluemapDimensions(response)).toThrow();
+        }
+      );
     });
 
     it.each([
