@@ -32,7 +32,11 @@ export default defineEventHandler(async (event) => {
     try {
       const result = await reconcilePregenTask(event, id);
       task = result.task;
-      live = result.progress !== null;
+      live = !!(
+        result.progress?.running ||
+        result.progress?.paused ||
+        result.progress?.done
+      );
     } catch (error) {
       console.error("[mcsm] Could not refresh pre-generation status:", error);
     }

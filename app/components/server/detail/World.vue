@@ -72,8 +72,8 @@
           <div>
             <h3 class="font-semibold">World pre-generation</h3>
             <p class="text-sm text-muted">
-              Generates the overworld in an expanding square around the center,
-              just like the vanilla world-loading screen.
+              Generates the selected dimension in an expanding square around the
+              center, just like the vanilla world-loading screen.
             </p>
           </div>
           <UBadge :color="stateBadge.color" variant="soft" size="lg">
@@ -109,6 +109,27 @@
 
         <!-- Setup controls (no active task) -->
         <div v-if="!hasActiveTask" class="flex flex-wrap items-end gap-4">
+          <UFormField label="Dimension">
+            <USelectMenu
+              v-model="dimensionChoice"
+              :items="dimensionOptions"
+              value-key="value"
+              :disabled="starting"
+              class="w-52"
+            />
+          </UFormField>
+          <UFormField
+            v-if="dimensionChoice === 'custom'"
+            label="Custom dimension ID"
+            help="Use the exact modded dimension ID, for example ad_astra:mars."
+          >
+            <UInput
+              v-model="form.dimension"
+              placeholder="namespace:dimension"
+              :disabled="starting"
+              @change="refreshRegions()"
+            />
+          </UFormField>
           <UFormField
             label="Radius"
             :hint="`≈ ${radiusToChunks(form.radius).toLocaleString()} chunks`"
@@ -146,7 +167,7 @@
             icon="i-heroicons-play-20-solid"
             color="success"
             :loading="starting"
-            :disabled="!server?.running"
+            :disabled="!server?.running || !isPregenDimension(form.dimension)"
             @click="start"
           >
             Start pre-generation
@@ -228,8 +249,8 @@
           />
 
           <p class="text-xs text-muted">
-            Pre-generating radius
-            {{ (task?.radius ?? 0).toLocaleString() }} blocks around
+            Pre-generating {{ task?.dimension ?? DEFAULT_PREGEN_DIMENSION }}:
+            radius {{ (task?.radius ?? 0).toLocaleString() }} blocks around
             {{ task?.centerX ?? 0 }}, {{ task?.centerZ ?? 0 }} — the world keeps
             running, but expect high CPU usage until it finishes. Progress is
             saved across server restarts.
@@ -260,7 +281,7 @@
           color="warning"
           variant="soft"
           title="Progress unavailable"
-          description="Chunky is not responding. Showing the last known progress, not confirmed live work."
+          description="Live generation is not confirmed. MCSM is checking the last known task and any final completion message."
         />
 
         <UAlert
@@ -269,19 +290,22 @@
           color="success"
           variant="soft"
           title="Pre-generation complete"
-          :description="`${(task?.processedChunks ?? 0).toLocaleString()} chunks generated. Players can explore the area without any generation lag.`"
+          :description="`${(task?.processedChunks ?? 0).toLocaleString()} chunks generated in ${task?.dimension ?? DEFAULT_PREGEN_DIMENSION}. Players can explore the area without any generation lag.`"
         />
 
         <!-- Map of the area: observed activity + Chunky's live position -->
         <ServerDetailPregenRadar
+          :key="form.dimension"
           class="max-w-lg mx-auto"
           :radius-blocks="vizRadius"
           :state="vizState"
-          :percent="task?.percent"
-          :center-x="task?.centerX ?? form.centerX"
-          :center-z="task?.centerZ ?? form.centerZ"
+          :percent="viewingTask ? task?.percent : null"
+          :center-x="viewingTask ? task?.centerX : form.centerX"
+          :center-z="viewingTask ? task?.centerZ : form.centerZ"
           :current="vizCurrent"
-          :generated-regions="regions?.regions"
+          :generated-regions="
+            regions?.dimension === form.dimension ? regions.regions : []
+          "
         />
       </div>
     </UCard>
@@ -317,9 +341,15 @@
 
 <script setup lang="ts">
 import { errorMessage } from "~/utils/errors";
+import {
+  DEFAULT_PREGEN_DIMENSION,
+  PREGEN_DIMENSIONS,
+  isPregenDimension,
+} from "#shared/utils/pregenDimensions";
 
 type PregenTask = {
   volume: string;
+  dimension: string;
   state: string;
   radius: number;
   centerX: number;
@@ -346,6 +376,12 @@ type PregenStatus = {
 
 const { id, server, refresh: refreshServer } = useServerDetail();
 const toast = useToast();
+const form = reactive({
+  radius: 5000,
+  centerX: 0,
+  centerZ: 0,
+  dimension: DEFAULT_PREGEN_DIMENSION,
+});
 
 const { data: status, refresh } = useFetch<PregenStatus>(
   () => `/api/server/${id.value}/pregen/status`,
@@ -356,10 +392,19 @@ const { data: status, refresh } = useFetch<PregenStatus>(
 // on state changes rather than with every status poll; the live stream covers
 // progress in between.
 const { data: regions, refresh: refreshRegions } = useFetch<{
+  dimension: string;
   regions: { x: number; z: number }[];
 }>(() => `/api/server/${id.value}/pregen/regions`, {
   retry: false,
   server: false,
+  watch: false,
+  query: {
+    dimension: computed(() =>
+      isPregenDimension(form.dimension)
+        ? form.dimension
+        : DEFAULT_PREGEN_DIMENSION
+    ),
+  },
 });
 
 // Periodic fallback refresh (covers offline servers, other browser tabs, the
@@ -426,16 +471,31 @@ const stateBadge = computed(() => {
 
 // --- Setup form ---------------------------------------------------------------
 
-const form = reactive({ radius: 5000, centerX: 0, centerZ: 0 });
+const dimensionOptions = [
+  ...PREGEN_DIMENSIONS,
+  { label: "Custom dimension", value: "custom" },
+];
+const dimensionChoice = computed({
+  get: () =>
+    PREGEN_DIMENSIONS.some((item) => item.value === form.dimension)
+      ? form.dimension
+      : "custom",
+  set: (value: string) => {
+    form.dimension = value === "custom" ? "" : value;
+  },
+});
+watch(dimensionChoice, () => refreshRegions());
 
 // Prefill from the last task so re-running is one click.
 watch(
-  task,
-  (value) => {
-    if (value && !hasActiveTask.value) {
+  () => task.value?.startedAt,
+  () => {
+    const value = task.value;
+    if (value) {
       form.radius = value.radius || form.radius;
       form.centerX = value.centerX;
       form.centerZ = value.centerZ;
+      form.dimension = value.dimension ?? DEFAULT_PREGEN_DIMENSION;
     }
   },
   { immediate: true }
@@ -449,18 +509,28 @@ function radiusToChunks(radiusBlocks: number) {
 // --- Visualization bindings ----------------------------------------------------
 
 /** While configuring, the canvas previews the chosen radius (all dark). */
+const viewingTask = computed(
+  () =>
+    !!task.value &&
+    (task.value.dimension ?? DEFAULT_PREGEN_DIMENSION) === form.dimension
+);
 const vizRadius = computed(() =>
-  hasActiveTask.value || displayState.value === "completed"
+  viewingTask.value &&
+  (hasActiveTask.value || displayState.value === "completed")
     ? (task.value?.radius ?? form.radius)
     : form.radius
 );
 const vizState = computed(() =>
-  displayState.value === "running" && !progressVerified.value
-    ? "paused"
-    : displayState.value
+  !viewingTask.value
+    ? "idle"
+    : displayState.value === "running" && !progressVerified.value
+      ? "paused"
+      : displayState.value
 );
 const vizCurrent = computed(() =>
-  task.value?.currentX != null && task.value?.currentZ != null
+  viewingTask.value &&
+  task.value?.currentX != null &&
+  task.value?.currentZ != null
     ? { x: task.value.currentX, z: task.value.currentZ }
     : null
 );
@@ -481,11 +551,19 @@ function openStream() {
   source = new EventSource(`/api/server/${id.value}/pregen/stream`);
   source.onmessage = (event) => {
     const frame = JSON.parse(event.data) as
-      | { ok: true; task: PregenTask | null }
+      | {
+          ok: true;
+          task: PregenTask | null;
+          progress: { running: boolean; paused: boolean; done: boolean } | null;
+        }
       | { ok: false; statusCode: number };
 
     if (frame.ok && frame.task) {
-      streamVerified.value = true;
+      streamVerified.value = !!(
+        frame.progress?.running ||
+        frame.progress?.paused ||
+        frame.progress?.done
+      );
       liveTask.value = frame.task;
       if (frame.task.state === "completed") {
         toast.add({
@@ -574,13 +652,14 @@ async function start() {
           radius: form.radius,
           centerX: form.centerX,
           centerZ: form.centerZ,
+          dimension: form.dimension,
         },
       }
     );
     liveTask.value = started;
     toast.add({
       title: "Pre-generation started",
-      description: `Generating a ${form.radius.toLocaleString()} block radius around ${form.centerX}, ${form.centerZ}.`,
+      description: `Generating ${form.dimension}: a ${form.radius.toLocaleString()} block radius around ${form.centerX}, ${form.centerZ}.`,
       color: "success",
     });
     await refresh();

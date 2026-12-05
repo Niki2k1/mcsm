@@ -121,6 +121,7 @@ export const backupSchedules = sqliteTable("backup_schedules", {
 export const pregenTasks = sqliteTable("pregen_tasks", {
   /** World volume name — stable server identity. */
   volume: text("volume").primaryKey(),
+  dimension: text("dimension").notNull().default("minecraft:overworld"),
   /** idle | running | paused | completed | cancelled | failed */
   state: text("state").notNull().default("idle"),
   /** Requested square radius around the center, in blocks. */
