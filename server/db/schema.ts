@@ -54,7 +54,7 @@ export const activityEvents = sqliteTable(
     /**
      * One of: created, started, stopped, restarted, edited, deleted,
      * backup-created, backup-restored, backup-deleted,
-     * pregen-started, pregen-completed, pregen-cancelled.
+     * pregen-started, pregen-completed, pregen-cancelled, pregen-failed.
      */
     action: text("action").notNull(),
     /** Optional human-readable detail (e.g. what changed). */
@@ -121,6 +121,7 @@ export const backupSchedules = sqliteTable("backup_schedules", {
 export const pregenTasks = sqliteTable("pregen_tasks", {
   /** World volume name — stable server identity. */
   volume: text("volume").primaryKey(),
+  dimension: text("dimension").notNull().default("minecraft:overworld"),
   /** idle | running | paused | completed | cancelled | failed */
   state: text("state").notNull().default("idle"),
   /** Requested square radius around the center, in blocks. */

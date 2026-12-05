@@ -43,6 +43,10 @@ export const serverConfigSchema = v.object({
   ),
   /** Heap size, e.g. "2GB", "6GB", "16GB". */
   memory: v.pipe(v.string(), v.regex(/^\d+GB$/i)),
+  /** Extra container memory above the JVM heap, in GiB. */
+  memoryOverhead: v.optional(v.pipe(v.number(), v.finite(), v.minValue(0)), 1),
+  /** Disable the container RAM cap without changing the JVM heap size. */
+  unlimitedMemory: v.optional(v.boolean(), false),
   MOTD: v.string(),
   DIFFICULTY: v.string(),
   MAX_PLAYERS: v.number(),

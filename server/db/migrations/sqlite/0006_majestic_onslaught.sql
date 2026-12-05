@@ -1,0 +1,1 @@
+ALTER TABLE `pregen_tasks` ADD `dimension` text DEFAULT 'minecraft:overworld' NOT NULL;

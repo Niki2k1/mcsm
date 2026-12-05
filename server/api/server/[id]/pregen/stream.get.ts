@@ -18,9 +18,8 @@ export default defineEventHandler(async (event) => {
   );
 
   const { getServer } = useDocker(event);
-  let volume: string | undefined;
   try {
-    volume = (await getServer(id)).volume ?? undefined;
+    await getServer(id);
   } catch {
     throw createError({ statusCode: 404, statusMessage: "Server not found" });
   }
@@ -35,15 +34,15 @@ export default defineEventHandler(async (event) => {
     polling = true;
 
     try {
-      const progress = await withRcon(event, id, chunkyProgress);
-      const task = volume ? await applyChunkyProgress(volume, progress) : null;
+      const { progress, task } = await reconcilePregenTask(event, id);
       if (closed) return;
 
       await eventStream.push(JSON.stringify({ ok: true, progress, task }));
 
-      // Task finished — final frame sent, the client refetches status.
-      if (progress.done) {
+      // Terminal task — final frame sent, the client refetches status.
+      if (!task || !["running", "paused"].includes(task.state)) {
         closed = true;
+        clearInterval(interval);
         await eventStream.close();
       }
     } catch (error) {

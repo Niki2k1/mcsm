@@ -151,6 +151,12 @@ const STYLES: Record<
     bg: "bg-warning/10",
     text: "text-warning",
   },
+  "pregen-failed": {
+    label: "Pre-generation interrupted",
+    icon: "i-heroicons-exclamation-triangle-20-solid",
+    bg: "bg-error/10",
+    text: "text-error",
+  },
   "world-reset": {
     label: "World reset",
     icon: "i-heroicons-arrow-uturn-left-20-solid",

@@ -36,7 +36,14 @@
         <ReviewRow v-if="versionLabel" label="Version">
           {{ versionLabel }}
         </ReviewRow>
-        <ReviewRow label="Memory">{{ form.memory ?? "—" }}</ReviewRow>
+        <ReviewRow label="JVM heap memory">{{ form.memory ?? "—" }}</ReviewRow>
+        <ReviewRow label="Container RAM">
+          {{
+            form.unlimitedMemory
+              ? "Uncapped"
+              : `${form.memory} heap + ${form.memoryOverhead} GiB overhead`
+          }}
+        </ReviewRow>
         <ReviewRow
           v-if="form.JAVA_VERSION && form.JAVA_VERSION !== 'latest'"
           label="Java"
