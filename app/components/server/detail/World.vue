@@ -78,7 +78,7 @@
           </div>
           <UBadge :color="stateBadge.color" variant="soft" size="lg">
             <UIcon
-              v-if="displayState === 'running'"
+              v-if="displayState === 'running' && progressVerified"
               name="i-heroicons-arrow-path-20-solid"
               class="animate-spin"
             />
@@ -95,11 +95,7 @@
           color="warning"
           variant="soft"
           title="Server is not running"
-          :description="
-            hasActiveTask
-              ? 'Pre-generation is paused while the server is offline. Chunky resumes the task when the server starts.'
-              : 'Start the server to begin pre-generation.'
-          "
+          description="Start the server to begin or resume pre-generation. A server restart does not guarantee that Chunky resumes automatically."
         />
         <!-- Chunky still installing hint -->
         <UAlert
@@ -242,6 +238,32 @@
 
         <!-- Completed / cancelled summary -->
         <UAlert
+          v-if="displayState === 'failed'"
+          icon="i-heroicons-exclamation-triangle"
+          color="error"
+          variant="soft"
+          title="Pre-generation interrupted"
+          description="The server stopped or Chunky has no active task, and completion could not be confirmed. Generated chunks remain in the world. Resume saved progress if available, or start a new run."
+        />
+        <UButton
+          v-if="displayState === 'failed'"
+          icon="i-heroicons-play-20-solid"
+          :loading="acting === 'continue'"
+          :disabled="!server?.running"
+          @click="runAction('continue')"
+        >
+          Resume saved progress
+        </UButton>
+        <UAlert
+          v-if="hasActiveTask && status?.running && !progressVerified"
+          icon="i-heroicons-exclamation-triangle"
+          color="warning"
+          variant="soft"
+          title="Progress unavailable"
+          description="Chunky is not responding. Showing the last known progress, not confirmed live work."
+        />
+
+        <UAlert
           v-if="displayState === 'completed'"
           icon="i-heroicons-check-circle"
           color="success"
@@ -353,9 +375,21 @@ onUnmounted(() => {
 
 // --- Task state ---------------------------------------------------------------
 
-/** Live task pushed over SSE wins over the fetched snapshot. */
+/** A newer status poll must replace a stale streamed snapshot. */
 const liveTask = ref<PregenTask | null>(null);
-const task = computed(() => liveTask.value ?? status.value?.task ?? null);
+const task = computed(() => {
+  const stored = status.value?.task;
+  if (stored && stored.updatedAt >= (liveTask.value?.updatedAt ?? 0))
+    return stored;
+  return liveTask.value ?? stored ?? null;
+});
+const streamVerified = ref<boolean | null>(null);
+const progressVerified = computed(
+  () => streamVerified.value ?? !!status.value?.live
+);
+watch(status, () => {
+  streamVerified.value = null;
+});
 const displayState = computed(() => task.value?.state ?? "idle");
 const hasActiveTask = computed(
   () => displayState.value === "running" || displayState.value === "paused"
@@ -374,7 +408,9 @@ const installing = computed(
 const stateBadge = computed(() => {
   switch (displayState.value) {
     case "running":
-      return { label: "Generating", color: "success" as const };
+      return progressVerified.value
+        ? { label: "Generating", color: "success" as const }
+        : { label: "Progress unavailable", color: "warning" as const };
     case "paused":
       return { label: "Paused", color: "warning" as const };
     case "completed":
@@ -382,7 +418,7 @@ const stateBadge = computed(() => {
     case "cancelled":
       return { label: "Cancelled", color: "neutral" as const };
     case "failed":
-      return { label: "Failed", color: "error" as const };
+      return { label: "Interrupted", color: "error" as const };
     default:
       return { label: "Not started", color: "neutral" as const };
   }
@@ -418,7 +454,11 @@ const vizRadius = computed(() =>
     ? (task.value?.radius ?? form.radius)
     : form.radius
 );
-const vizState = computed(() => displayState.value);
+const vizState = computed(() =>
+  displayState.value === "running" && !progressVerified.value
+    ? "paused"
+    : displayState.value
+);
 const vizCurrent = computed(() =>
   task.value?.currentX != null && task.value?.currentZ != null
     ? { x: task.value.currentX, z: task.value.currentZ }
@@ -432,6 +472,7 @@ let source: EventSource | null = null;
 function closeStream() {
   source?.close();
   source = null;
+  streamVerified.value = false;
 }
 
 function openStream() {
@@ -444,6 +485,7 @@ function openStream() {
       | { ok: false; statusCode: number };
 
     if (frame.ok && frame.task) {
+      streamVerified.value = true;
       liveTask.value = frame.task;
       if (frame.task.state === "completed") {
         toast.add({
@@ -454,9 +496,20 @@ function openStream() {
         closeStream();
         refresh();
       }
+      if (frame.task.state === "failed") {
+        closeStream();
+        refresh();
+      }
+    } else if (frame.ok) {
+      liveTask.value = null;
+      closeStream();
+      refresh();
+    } else {
+      streamVerified.value = false;
+      refresh();
     }
-    // Error frames (server restarting, Chunky loading) are ignored — the
-    // stream stays open and recovers on its own.
+    // Transport failures invalidate live progress, but leave the stream open
+    // so it can recover when the server is ready.
   };
   source.onerror = () => {
     // Stream dropped (container recreated, server stopped) — fall back to the
@@ -468,8 +521,14 @@ function openStream() {
 // Stream only while a task is actually running — no point polling RCON
 // every 2s for idle or paused tasks.
 watch(
-  () => displayState.value === "running" && !!server.value?.running,
-  (shouldStream) => {
+  [
+    displayState,
+    () => server.value?.running,
+    () => status.value?.task?.updatedAt,
+  ],
+  () => {
+    const shouldStream =
+      displayState.value === "running" && !!server.value?.running;
     if (shouldStream) openStream();
     else closeStream();
   },
@@ -530,11 +589,9 @@ async function start() {
     toast.add({
       title: "Could not start pre-generation",
       description:
-        statusCode === 409
-          ? "The server is not running."
-          : statusCode === 502
-            ? "Chunky did not respond — it may still be installing. Try again in a minute."
-            : errorMessage(error, "Starting pre-generation failed."),
+        statusCode === 502
+          ? "Chunky did not respond — it may still be installing. Try again in a minute."
+          : errorMessage(error, "Starting pre-generation failed."),
       color: "error",
     });
   } finally {

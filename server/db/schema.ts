@@ -54,7 +54,7 @@ export const activityEvents = sqliteTable(
     /**
      * One of: created, started, stopped, restarted, edited, deleted,
      * backup-created, backup-restored, backup-deleted,
-     * pregen-started, pregen-completed, pregen-cancelled.
+     * pregen-started, pregen-completed, pregen-cancelled, pregen-failed.
      */
     action: text("action").notNull(),
     /** Optional human-readable detail (e.g. what changed). */

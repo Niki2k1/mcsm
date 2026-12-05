@@ -62,6 +62,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: "Server not found" });
   }
 
+  const startedAt = Date.now();
   const response = await withRcon(event, id, (rcon) =>
     chunkyStart(rcon, { centerX, centerZ, radiusBlocks: radius })
   );
@@ -79,7 +80,7 @@ export default defineEventHandler(async (event) => {
     etaSeconds: null,
     currentX: null,
     currentZ: null,
-    startedAt: Date.now(),
+    startedAt,
     completedAt: null,
   });
 

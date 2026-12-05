@@ -4,7 +4,9 @@ import { eq } from "drizzle-orm";
 // which bypasses the package's `exports` types.
 import { db } from "@nuxthub/db";
 import type { RconConnection } from "./rcon";
+import type { H3Event } from "h3";
 import { pregenTasks } from "../db/schema";
+import { demuxDockerLogs } from "./dockerLogs";
 
 /**
  * World pre-generation via the Chunky plugin/mod.
@@ -85,6 +87,8 @@ export type ChunkyProgress = {
   paused: boolean;
   /** The task finished (100%). */
   done: boolean;
+  /** Chunky explicitly reports that no tasks are active (also true when paused). */
+  noTasks: boolean;
   processed: number | null;
   percent: number | null;
   etaSeconds: number | null;
@@ -136,6 +140,7 @@ export function parseChunkyProgress(response: string): ChunkyProgress {
     running,
     paused,
     done,
+    noTasks: /\bno tasks (?:are )?running\b/i.test(text),
     processed: processed ? Number(processed[1]!.replace(/,/g, "")) : null,
     percent: percent ? Number(percent[1]) : null,
     etaSeconds: eta ? parseEta(eta[1]!) : null,
@@ -143,6 +148,23 @@ export function parseChunkyProgress(response: string): ChunkyProgress {
     current: current ? { x: Number(current[1]), z: Number(current[2]) } : null,
     raw: text.trim(),
   };
+}
+
+/** Find a missed completion for this run, not an older run or another dimension. */
+export function findChunkyCompletion(
+  logs: string,
+  startedAt: number,
+  world: string
+): ChunkyProgress | null {
+  for (const line of logs.split("\n").reverse()) {
+    const timestamp = /^(\d{4}-\d{2}-\d{2}T\S+)/.exec(line);
+    if (!timestamp || !(Date.parse(timestamp[1]!) >= startedAt)) continue;
+    const text = stripMinecraftFormatting(line);
+    const finished = /\[Chunky\].*Task finished for ([^\s.]+)\./i.exec(text);
+    if (!finished || ![world, PREGEN_WORLD].includes(finished[1]!)) continue;
+    return parseChunkyProgress(text);
+  }
+  return null;
 }
 
 /**
@@ -172,15 +194,34 @@ export async function chunkyStart(
   await rcon.send("chunky shape square");
   await rcon.send(`chunky center ${opts.centerX} ${opts.centerZ}`);
   await rcon.send(`chunky radius ${opts.radiusBlocks}`);
-  return rcon.send("chunky start");
+  const response = await rcon.send("chunky start");
+  requireChunkyResponse(response, /task started in\b/i);
+  return response;
 }
 
 export async function chunkyPause(rcon: RconConnection) {
-  return rcon.send("chunky pause");
+  const response = await rcon.send("chunky pause");
+  requireChunkyResponse(response, /task paused for\b/i);
+  return response;
 }
 
 export async function chunkyContinue(rcon: RconConnection) {
-  return rcon.send("chunky continue");
+  const response = await rcon.send("chunky continue");
+  requireChunkyResponse(
+    response,
+    /task (?:continuing for|already started for)\b/i
+  );
+  return response;
+}
+
+function requireChunkyResponse(response: string, accepted: RegExp) {
+  const text = stripMinecraftFormatting(response).trim();
+  if (accepted.test(text)) return;
+  console.error("[mcsm] Chunky did not accept the command:", text);
+  throw createError({
+    statusCode: 409,
+    statusMessage: text || "Chunky did not confirm the command",
+  });
 }
 
 /** Cancel discards saved progress, so Chunky asks for confirmation. */
@@ -231,14 +272,31 @@ export async function upsertPregenTask(
  *
  * Reconciliation rules: a finished task always wins (and records a one-time
  * "pregen-completed" activity event); live running/paused win over stale
- * stored state; an *empty* live reading (no task in Chunky) never downgrades
- * stored state — the server may simply be mid-restart.
+ * stored state. An explicit "No tasks running" interrupts a running task;
+ * paused tasks are preserved because Chunky excludes them from progress.
+ * Unknown responses are errors, not evidence that a task has disappeared.
  */
 export async function applyChunkyProgress(
   volume: string,
   progress: ChunkyProgress
 ): Promise<PregenTask | null> {
   const existing = await getPregenTask(volume);
+
+  if (
+    !progress.running &&
+    !progress.paused &&
+    !progress.done &&
+    !progress.noTasks
+  ) {
+    console.error(
+      "[mcsm] Unrecognized Chunky progress response:",
+      progress.raw
+    );
+    throw createError({
+      statusCode: 502,
+      statusMessage: "Chunky returned an unrecognized progress response",
+    });
+  }
 
   // Nothing stored and nothing live — don't create ghost rows.
   if (!existing && !progress.running && !progress.paused && !progress.done) {
@@ -264,6 +322,15 @@ export async function applyChunkyProgress(
     patch.state = "running";
   } else if (progress.paused) {
     patch.state = "paused";
+  } else if (progress.noTasks && existing?.state === "running") {
+    patch.state = "failed";
+  }
+
+  if (patch.state && patch.state !== "running") {
+    patch.rate = null;
+    patch.etaSeconds = patch.state === "completed" ? 0 : null;
+    patch.currentX = null;
+    patch.currentZ = null;
   }
 
   const updated = await upsertPregenTask(volume, patch);
@@ -282,7 +349,81 @@ export async function applyChunkyProgress(
     void updateBluemapAfterPregen(volume);
   }
 
+  if (patch.state === "failed" && existing?.state !== "failed") {
+    await recordActivity(
+      volume,
+      "pregen-failed",
+      "Chunky reports no running task; completion could not be confirmed."
+    );
+  }
+
   return updated;
+}
+
+/**
+ * Shared reconciliation for status, SSE and background sampling. Transport
+ * failures are allowed to propagate; only confirmed inactivity ends a run.
+ */
+export async function reconcilePregenTask(
+  event: H3Event | undefined,
+  id: string
+): Promise<{ task: PregenTask | null; progress: ChunkyProgress | null }> {
+  const { getServer, docker } = useDocker(event);
+  const server = await getServer(id);
+  if (!server.volume) return { task: null, progress: null };
+  const existing = await getPregenTask(server.volume);
+  let progress = server.running
+    ? await withRcon(event, id, chunkyProgress)
+    : null;
+
+  // `chunky progress` only lists active tasks. Completion is normally printed
+  // once to the console, then disappears before the next poll.
+  if (
+    (!progress || progress.noTasks) &&
+    existing?.startedAt != null &&
+    ["running", "paused", "failed"].includes(existing.state)
+  ) {
+    try {
+      const logs = await docker.getContainer(id).logs({
+        stdout: true,
+        stderr: true,
+        timestamps: true,
+        since: Math.floor(existing.startedAt / 1000),
+        tail: 1000,
+      });
+      progress =
+        findChunkyCompletion(
+          demuxDockerLogs(logs),
+          existing.startedAt,
+          server.config?.LEVEL || "world"
+        ) ?? progress;
+    } catch (error) {
+      console.error("[mcsm] Could not check Chunky completion logs:", error);
+    }
+  }
+
+  if (progress) {
+    return {
+      task: await applyChunkyProgress(server.volume, progress),
+      progress,
+    };
+  }
+  if (existing?.state === "running") {
+    const task = await upsertPregenTask(server.volume, {
+      state: "failed",
+      rate: null,
+      etaSeconds: null,
+      currentX: null,
+      currentZ: null,
+    });
+    await recordActivity(
+      server.volume,
+      "pregen-failed",
+      "The server stopped before pre-generation completion could be confirmed."
+    );
+    return { task, progress: null };
+  }
+  return { task: existing, progress: null };
 }
 
 // ---------------------------------------------------------------------------
