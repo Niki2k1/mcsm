@@ -4,7 +4,7 @@
  * Pre-generation runs for hours; the live SSE stream only updates the task
  * while its tab is open. This plugin keeps the stored task current when nobody
  * is watching: every 30 seconds it polls `chunky progress` over RCON for
- * servers with an active (running/paused) task and persists the reading — so
+ * servers with an active or interrupted task and persists the reading — so
  * progress survives closed tabs and completion is recorded as an activity
  * event no matter what.
  *
@@ -24,27 +24,23 @@ export default defineNitroPlugin(() => {
     sweeping = true;
 
     try {
-      const { listServers, getServer } = useDocker();
+      const { listServers } = useDocker();
       const servers = await listServers();
-      const running = servers.filter((server) => server.running);
 
       const results = await Promise.allSettled(
-        running.map(async (server) => {
+        servers.map(async (server) => {
           // Only servers that can even have a Chunky task.
           if (!hasChunky(server.config?.MODRINTH_PROJECTS)) return;
 
-          const detail = await getServer(server.id);
-          if (!detail.volume) return;
+          if (!server.volume) return;
 
-          // Only poll RCON while a task is active — no point hammering idle
-          // servers every sweep.
-          const task = await getPregenTask(detail.volume);
-          if (!task || (task.state !== "running" && task.state !== "paused")) {
+          // Interrupted tasks are also checked: Chunky may resume on restart.
+          const task = await getPregenTask(server.volume);
+          if (!task || !["running", "paused", "failed"].includes(task.state)) {
             return;
           }
 
-          const progress = await withRcon(undefined, server.id, chunkyProgress);
-          await applyChunkyProgress(detail.volume, progress);
+          await reconcilePregenTask(undefined, server.id);
         })
       );
 

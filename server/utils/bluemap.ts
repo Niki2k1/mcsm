@@ -1,4 +1,5 @@
 import type { H3Event } from "h3";
+import { isPregenDimension } from "#shared/utils/pregenDimensions";
 
 /**
  * BlueMap 3D web map integration.
@@ -42,6 +43,28 @@ export function serverTypeSupportsBluemap(type: string | null | undefined) {
 /** Whether BlueMap is in a MODRINTH_PROJECTS value. */
 export function hasBluemap(projects: string | null | undefined): boolean {
   return hasModrinthProject(projects, BLUEMAP_SLUG);
+}
+
+/** Extract actual dimension IDs, not configurable map IDs or display names. */
+export function parseBluemapDimensions(response: string): string[] {
+  const text = stripMinecraftFormatting(response);
+  if (!/Maps loaded by BlueMap:/i.test(text)) {
+    throw new Error("BlueMap did not return its loaded maps");
+  }
+
+  const dimensions = new Set<string>();
+  for (const line of text.split("\n")) {
+    if (!/^\s*World:/i.test(line)) continue;
+    const match = /^\s*World:\s*.+#(\S+)\s*$/i.exec(line);
+    if (!match || !isPregenDimension(match[1]!)) {
+      throw new Error("BlueMap returned unsupported dimension metadata");
+    }
+    dimensions.add(match[1]!);
+  }
+  if (dimensions.size === 0 && /^\s*-\s+\S/m.test(text)) {
+    throw new Error("BlueMap's loaded maps do not include dimension metadata");
+  }
+  return [...dimensions].sort();
 }
 
 /**

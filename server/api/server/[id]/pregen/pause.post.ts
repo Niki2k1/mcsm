@@ -12,7 +12,21 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, statusMessage: "Server not found" });
   });
 
-  const response = await withRcon(event, id, chunkyPause);
+  const existing = server.volume ? await getPregenTask(server.volume) : null;
+  if (!existing) {
+    throw createError({
+      statusCode: 409,
+      statusMessage: "No stored pre-generation task",
+    });
+  }
+  const world = pregenWorld(
+    existing.dimension,
+    server.config?.type,
+    server.config?.LEVEL
+  );
+  const response = await withRcon(event, id, (rcon) =>
+    chunkyPause(rcon, world)
+  );
 
   const task = server.volume
     ? await upsertPregenTask(server.volume, { state: "paused" })

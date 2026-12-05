@@ -46,6 +46,8 @@ export default defineMcpTool({
         type: config.type,
         version: config.VERSION?.label ?? null,
         memory: config.memory,
+        memoryOverhead: config.memoryOverhead ?? 1,
+        unlimitedMemory: config.unlimitedMemory ?? false,
         motd: config.MOTD,
         difficulty: config.DIFFICULTY,
         gameMode: config.MODE,

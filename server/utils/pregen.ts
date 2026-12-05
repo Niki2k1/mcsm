@@ -4,7 +4,14 @@ import { eq } from "drizzle-orm";
 // which bypasses the package's `exports` types.
 import { db } from "@nuxthub/db";
 import type { RconConnection } from "./rcon";
+import type { H3Event } from "h3";
 import { pregenTasks } from "../db/schema";
+import { demuxDockerLogs } from "./dockerLogs";
+import { worldRegionRoot } from "./minecraft/locations";
+import {
+  DEFAULT_PREGEN_DIMENSION,
+  isPregenDimension,
+} from "#shared/utils/pregenDimensions";
 
 /**
  * World pre-generation via the Chunky plugin/mod.
@@ -32,9 +39,6 @@ export const PREGEN_SUPPORTED_TYPES = [
   "AUTO_CURSEFORGE",
 ] as const;
 
-/** Chunky pre-generates the overworld only in MCSM v1. */
-const PREGEN_WORLD = "minecraft:overworld";
-
 export type PregenTask = typeof pregenTasks.$inferSelect;
 export type PregenTaskPatch = Partial<typeof pregenTasks.$inferInsert>;
 
@@ -45,6 +49,13 @@ export type PregenState =
   | "completed"
   | "cancelled"
   | "failed";
+
+// Chunky removes its active task before all pending chunk callbacks finish.
+const COMPLETION_GRACE_MS = 30_000;
+const missingTasks = new Map<
+  string,
+  { since: number; startedAt: number | null }
+>();
 
 // ---------------------------------------------------------------------------
 // Pure helpers (no I/O)
@@ -78,6 +89,59 @@ export function radiusToChunkCount(radiusBlocks: number) {
   return { sideChunks, totalChunks: sideChunks * sideChunks };
 }
 
+/** Paper uses world names; mod loaders use namespaced dimension IDs. */
+export function pregenWorld(
+  dimension: string,
+  type?: string | null,
+  level?: string | null
+): string {
+  if (!isPregenDimension(dimension)) {
+    throw createError({
+      statusCode: 400,
+      statusMessage: "Invalid dimension ID",
+    });
+  }
+  if (type !== "PAPER") return dimension;
+  const root = worldRegionRoot(level);
+  if (!root) {
+    throw createError({ statusCode: 400, statusMessage: "Invalid world name" });
+  }
+  const name = root.slice(0, -"/region".length);
+  switch (dimension) {
+    case "minecraft:overworld":
+      return name;
+    case "minecraft:the_nether":
+      return `${name}_nether`;
+    case "minecraft:the_end":
+      return `${name}_the_end`;
+    default:
+      return dimension;
+  }
+}
+
+export function pregenRegionRoot(
+  dimension: string,
+  type?: string | null,
+  level?: string | null
+): string {
+  const world = pregenWorld(dimension, type, level);
+  const root = worldRegionRoot(level);
+  if (!root) {
+    throw createError({ statusCode: 400, statusMessage: "Invalid world name" });
+  }
+  const name = root.slice(0, -"/region".length);
+  switch (dimension) {
+    case "minecraft:overworld":
+      return root;
+    case "minecraft:the_nether":
+      return `${type === "PAPER" ? world : name}/DIM-1/region`;
+    case "minecraft:the_end":
+      return `${type === "PAPER" ? world : name}/DIM1/region`;
+    default:
+      return `${name}/dimensions/${dimension.replace(":", "/")}/region`;
+  }
+}
+
 export type ChunkyProgress = {
   /** A task is actively generating chunks. */
   running: boolean;
@@ -85,6 +149,8 @@ export type ChunkyProgress = {
   paused: boolean;
   /** The task finished (100%). */
   done: boolean;
+  /** Chunky explicitly reports that no tasks are active (also true when paused). */
+  noTasks: boolean;
   processed: number | null;
   percent: number | null;
   etaSeconds: number | null;
@@ -119,8 +185,22 @@ export function parseEta(eta: string): number | null {
  * Every field is matched independently so wording changes between Chunky
  * versions degrade gracefully instead of breaking the whole reading.
  */
-export function parseChunkyProgress(response: string): ChunkyProgress {
-  const text = stripMinecraftFormatting(response);
+export function parseChunkyProgress(
+  response: string,
+  world?: string
+): ChunkyProgress {
+  const raw = stripMinecraftFormatting(response);
+  const taskWorld =
+    /task\s+(?:running|finished|paused|stopped)\s+for\s+(.+?)\.(?:\s|$)/i;
+  const lines = raw.split("\n");
+  const matching = world
+    ? lines.filter((line) => taskWorld.exec(line)?.[1] === world)
+    : lines;
+  const text = matching.join("\n");
+  const otherTasksOnly =
+    !!world &&
+    matching.length === 0 &&
+    lines.some((line) => taskWorld.test(line));
 
   const processed = /processed:\s*([\d,]+)\s*chunks/i.exec(text);
   const percent = /\(([\d.]+)\s*%\)/.exec(text);
@@ -136,13 +216,33 @@ export function parseChunkyProgress(response: string): ChunkyProgress {
     running,
     paused,
     done,
+    noTasks: /\bno tasks (?:are )?running\b/i.test(raw) || otherTasksOnly,
     processed: processed ? Number(processed[1]!.replace(/,/g, "")) : null,
     percent: percent ? Number(percent[1]) : null,
     etaSeconds: eta ? parseEta(eta[1]!) : null,
     rate: rate ? Number(rate[1]) : null,
     current: current ? { x: Number(current[1]), z: Number(current[2]) } : null,
-    raw: text.trim(),
+    raw: raw.trim(),
   };
+}
+
+/** Find a missed completion for this run, not an older run or another dimension. */
+export function findChunkyCompletion(
+  logs: string,
+  startedAt: number,
+  world: string
+): ChunkyProgress | null {
+  for (const line of logs.split("\n").reverse()) {
+    const timestamp = /^(\d{4}-\d{2}-\d{2}T\S+)/.exec(line);
+    if (!timestamp || !(Date.parse(timestamp[1]!) >= startedAt)) continue;
+    const text = stripMinecraftFormatting(line);
+    const finished = /\[Chunky\].*Task finished for (.+?)\.(?:\s|$)/i.exec(
+      text
+    );
+    if (!finished || finished[1] !== world) continue;
+    return parseChunkyProgress(text);
+  }
+  return null;
 }
 
 /**
@@ -166,34 +266,69 @@ export function parseRegionFileNames(
 
 export async function chunkyStart(
   rcon: RconConnection,
-  opts: { centerX: number; centerZ: number; radiusBlocks: number }
+  opts: {
+    centerX: number;
+    centerZ: number;
+    radiusBlocks: number;
+    world?: string;
+  }
 ) {
-  await rcon.send(`chunky world ${PREGEN_WORLD}`);
+  const responseWorld = await rcon.send(
+    `chunky world ${opts.world ?? DEFAULT_PREGEN_DIMENSION}`
+  );
+  requireChunkyResponse(responseWorld, /world changed to\b/i);
   await rcon.send("chunky shape square");
   await rcon.send(`chunky center ${opts.centerX} ${opts.centerZ}`);
   await rcon.send(`chunky radius ${opts.radiusBlocks}`);
-  return rcon.send("chunky start");
+  const response = await rcon.send("chunky start");
+  requireChunkyResponse(response, /task started in\b/i);
+  return response;
 }
 
-export async function chunkyPause(rcon: RconConnection) {
-  return rcon.send("chunky pause");
+export async function chunkyPause(rcon: RconConnection, world?: string) {
+  const response = await rcon.send(`chunky pause${world ? ` ${world}` : ""}`);
+  requireChunkyResponse(response, /task paused for\b/i);
+  return response;
 }
 
-export async function chunkyContinue(rcon: RconConnection) {
-  return rcon.send("chunky continue");
+export async function chunkyContinue(rcon: RconConnection, world?: string) {
+  const response = await rcon.send(
+    `chunky continue${world ? ` ${world}` : ""}`
+  );
+  requireChunkyResponse(
+    response,
+    /task (?:continuing for|already started for)\b/i
+  );
+  return response;
+}
+
+function requireChunkyResponse(response: string, accepted: RegExp) {
+  const text = stripMinecraftFormatting(response).trim();
+  if (accepted.test(text)) return;
+  console.error("[mcsm] Chunky did not accept the command:", text);
+  throw createError({
+    statusCode: 409,
+    statusMessage: text || "Chunky did not confirm the command",
+  });
 }
 
 /** Cancel discards saved progress, so Chunky asks for confirmation. */
-export async function chunkyCancel(rcon: RconConnection) {
-  const response = await rcon.send("chunky cancel");
-  if (/confirm/i.test(response)) return rcon.send("chunky confirm");
+export async function chunkyCancel(rcon: RconConnection, world?: string) {
+  const response = await rcon.send(`chunky cancel${world ? ` ${world}` : ""}`);
+  if (/confirm/i.test(response)) {
+    const confirmed = await rcon.send("chunky confirm");
+    if (world) requireChunkyResponse(confirmed, /task cancelled for\b/i);
+    return confirmed;
+  }
+  if (world) requireChunkyResponse(response, /task cancelled for\b/i);
   return response;
 }
 
 export async function chunkyProgress(
-  rcon: RconConnection
+  rcon: RconConnection,
+  world?: string
 ): Promise<ChunkyProgress> {
-  return parseChunkyProgress(await rcon.send("chunky progress"));
+  return parseChunkyProgress(await rcon.send("chunky progress"), world);
 }
 
 // ---------------------------------------------------------------------------
@@ -231,8 +366,10 @@ export async function upsertPregenTask(
  *
  * Reconciliation rules: a finished task always wins (and records a one-time
  * "pregen-completed" activity event); live running/paused win over stale
- * stored state; an *empty* live reading (no task in Chunky) never downgrades
- * stored state — the server may simply be mid-restart.
+ * stored state. Repeated "No tasks running" readings interrupt a running task
+ * only after allowing pending chunk callbacks to emit their completion;
+ * paused tasks are preserved because Chunky excludes them from progress.
+ * Unknown responses are errors, not evidence that a task has disappeared.
  */
 export async function applyChunkyProgress(
   volume: string,
@@ -240,9 +377,37 @@ export async function applyChunkyProgress(
 ): Promise<PregenTask | null> {
   const existing = await getPregenTask(volume);
 
+  if (
+    !progress.running &&
+    !progress.paused &&
+    !progress.done &&
+    !progress.noTasks
+  ) {
+    console.error(
+      "[mcsm] Unrecognized Chunky progress response:",
+      progress.raw
+    );
+    throw createError({
+      statusCode: 502,
+      statusMessage: "Chunky returned an unrecognized progress response",
+    });
+  }
+
   // Nothing stored and nothing live — don't create ghost rows.
   if (!existing && !progress.running && !progress.paused && !progress.done) {
+    missingTasks.delete(volume);
     return null;
+  }
+
+  if (progress.noTasks && existing?.state === "running") {
+    let missing = missingTasks.get(volume);
+    if (!missing || missing.startedAt !== existing.startedAt) {
+      missing = { since: Date.now(), startedAt: existing.startedAt };
+      missingTasks.set(volume, missing);
+    }
+    if (Date.now() - missing.since < COMPLETION_GRACE_MS) return existing;
+  } else {
+    missingTasks.delete(volume);
   }
 
   const patch: PregenTaskPatch = {};
@@ -264,6 +429,16 @@ export async function applyChunkyProgress(
     patch.state = "running";
   } else if (progress.paused) {
     patch.state = "paused";
+  } else if (progress.noTasks && existing?.state === "running") {
+    patch.state = "failed";
+    missingTasks.delete(volume);
+  }
+
+  if (patch.state && patch.state !== "running") {
+    patch.rate = null;
+    patch.etaSeconds = patch.state === "completed" ? 0 : null;
+    patch.currentX = null;
+    patch.currentZ = null;
   }
 
   const updated = await upsertPregenTask(volume, patch);
@@ -273,7 +448,7 @@ export async function applyChunkyProgress(
     await recordActivity(
       volume,
       "pregen-completed",
-      `Pre-generated ${updated.processedChunks.toLocaleString()} chunks` +
+      `Pre-generated ${updated.processedChunks.toLocaleString()} chunks in ${updated.dimension}` +
         (updated.radius ? ` (radius ${updated.radius})` : "")
     );
 
@@ -282,7 +457,87 @@ export async function applyChunkyProgress(
     void updateBluemapAfterPregen(volume);
   }
 
+  if (patch.state === "failed" && existing?.state !== "failed") {
+    await recordActivity(
+      volume,
+      "pregen-failed",
+      "Chunky reports no running task; completion could not be confirmed."
+    );
+  }
+
   return updated;
+}
+
+/**
+ * Shared reconciliation for status, SSE and background sampling. Transport
+ * failures are allowed to propagate; only confirmed inactivity ends a run.
+ */
+export async function reconcilePregenTask(
+  event: H3Event | undefined,
+  id: string
+): Promise<{ task: PregenTask | null; progress: ChunkyProgress | null }> {
+  const { getServer, docker } = useDocker(event);
+  const server = await getServer(id);
+  if (!server.volume) return { task: null, progress: null };
+  const existing = await getPregenTask(server.volume);
+  const world = pregenWorld(
+    existing?.dimension ?? DEFAULT_PREGEN_DIMENSION,
+    server.config?.type,
+    server.config?.LEVEL
+  );
+  let progress = server.running
+    ? await withRcon(event, id, (rcon) => chunkyProgress(rcon, world))
+    : null;
+
+  // `chunky progress` only lists active tasks. Completion is normally printed
+  // once to the console, then disappears before the next poll.
+  if (
+    (!progress || progress.noTasks) &&
+    existing?.startedAt != null &&
+    ["running", "paused", "failed"].includes(existing.state)
+  ) {
+    try {
+      const logs = await docker.getContainer(id).logs({
+        stdout: true,
+        stderr: true,
+        timestamps: true,
+        since: Math.floor(existing.startedAt / 1000),
+        tail: 1000,
+      });
+      progress =
+        findChunkyCompletion(
+          demuxDockerLogs(logs),
+          existing.startedAt,
+          world
+        ) ?? progress;
+    } catch (error) {
+      console.error("[mcsm] Could not check Chunky completion logs:", error);
+    }
+  }
+
+  if (progress) {
+    return {
+      task: await applyChunkyProgress(server.volume, progress),
+      progress,
+    };
+  }
+  if (existing?.state === "running") {
+    missingTasks.delete(server.volume);
+    const task = await upsertPregenTask(server.volume, {
+      state: "failed",
+      rate: null,
+      etaSeconds: null,
+      currentX: null,
+      currentZ: null,
+    });
+    await recordActivity(
+      server.volume,
+      "pregen-failed",
+      "The server stopped before pre-generation completion could be confirmed."
+    );
+    return { task, progress: null };
+  }
+  return { task: existing, progress: null };
 }
 
 // ---------------------------------------------------------------------------
@@ -290,16 +545,17 @@ export async function applyChunkyProgress(
 // ---------------------------------------------------------------------------
 
 /**
- * Overworld regions that already have a region file in the volume. Chunky only
+ * Selected dimension regions that already have a region file in the volume. Chunky only
  * reports its current chunk, so the files are the only record of where it has
  * been while nobody was watching (or before a page reload).
  */
 export async function listGeneratedRegions(
   id: string,
-  level: string | null | undefined
+  level: string | null | undefined,
+  dimension = DEFAULT_PREGEN_DIMENSION,
+  type?: string | null
 ): Promise<{ x: number; z: number }[]> {
-  const root = worldRegionRoot(level);
-  if (!root) return [];
+  const root = pregenRegionRoot(dimension, type, level);
   // Empty files are placeholders Minecraft creates before writing any chunk.
   const out = await runInVolume(
     id,
