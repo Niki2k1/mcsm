@@ -89,6 +89,18 @@
           <span v-else class="text-muted">—</span>
         </ReviewRow>
         <ReviewRow label="World Name">{{ form.LEVEL || "world" }}</ReviewRow>
+        <ReviewRow label="World Seed">
+          <span
+            class="whitespace-pre-wrap [overflow-wrap:anywhere] font-mono"
+            >{{
+              form.SEED || (state.mode === "edit" ? "Not set" : "Random")
+            }}</span
+          >
+        </ReviewRow>
+        <ReviewRow label="World Type">{{ worldTypeLabel }}</ReviewRow>
+        <ReviewRow label="Generate Structures">
+          <BoolBadge :value="form.GENERATE_STRUCTURES" />
+        </ReviewRow>
         <ReviewRow label="Difficulty">
           <span class="capitalize">{{ form.DIFFICULTY }}</span>
         </ReviewRow>
@@ -121,6 +133,7 @@
 </template>
 
 <script setup lang="ts">
+import { levelTypeOptions } from "~/utils/world-generation";
 import MotdPreview from "~/components/server/motd/MotdPreview.vue";
 import {
   serverTypeSupportsVoiceChat,
@@ -136,6 +149,12 @@ import forge from "~/assets/forge.svg";
 import neoforge from "~/assets/neoforge.svg";
 
 const form = useCreateForm();
+const { state } = useServerModal();
+const worldTypeLabel = computed(
+  () =>
+    levelTypeOptions.find((option) => option.value === form.value.LEVEL_TYPE)
+      ?.label ?? form.value.LEVEL_TYPE
+);
 
 const typeMeta = computed(() => {
   const types: Record<string, { name: string; icon: string }> = {
