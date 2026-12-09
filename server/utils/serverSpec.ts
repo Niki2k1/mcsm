@@ -12,12 +12,12 @@ import {
 
 export const MC_PORT = 25565;
 
-/** "2GB" -> { heap: "2G", limitBytes: 3 GiB } (heap + 1 GiB headroom). */
-export function parseMemory(memory: string) {
+/** Docker uses a zero memory limit for uncapped RAM; the JVM heap stays fixed. */
+export function parseMemory(memory: string, overhead = 1, unlimited = false) {
   const gb = parseInt(memory, 10) || 2;
   return {
     heap: `${gb}G`,
-    limitBytes: (gb + 1) * 1024 ** 3,
+    limitBytes: unlimited ? 0 : Math.ceil((gb + overhead) * 1024 ** 3),
   };
 }
 
@@ -55,7 +55,11 @@ export async function buildServerSpec(
   const secrets = await useSecrets().getAll();
   const subdomain = sanitize(data.subdomain ?? data.name);
   const domain = `${subdomain}.${data.domain}`;
-  const memory = parseMemory(data.memory);
+  const memory = parseMemory(
+    data.memory,
+    data.memoryOverhead,
+    data.unlimitedMemory
+  );
   const hostPort = data.hostPort ?? undefined;
 
   // Custom env vars go in first so the managed assignments below always win

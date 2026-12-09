@@ -69,9 +69,19 @@
       </div>
     </UFormField>
 
-    <UFormField name="memory" label="Memory" required>
+    <UFormField
+      name="memory"
+      label="JVM heap memory"
+      help="The heap limit remains in effect even when container RAM is uncapped."
+      required
+    >
       <UTabs v-model="memory" :items="memoryOptions" :content="false" />
     </UFormField>
+
+    <ServerMemoryLimits
+      v-model:overhead="form.memoryOverhead"
+      v-model:unlimited="form.unlimitedMemory"
+    />
 
     <UFormField
       name="JAVA_VERSION"

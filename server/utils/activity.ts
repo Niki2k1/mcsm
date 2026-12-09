@@ -19,6 +19,7 @@ export type ActivityAction =
   | "pregen-started"
   | "pregen-completed"
   | "pregen-cancelled"
+  | "pregen-failed"
   | "world-reset"
   | "variant-changed"
   | "jars-uploaded"

@@ -41,8 +41,23 @@ export const serverConfigSchema = v.object({
       value: v.union([v.string(), v.number()]),
     })
   ),
-  /** Heap size, e.g. "2GB", "6GB", "16GB". */
-  memory: v.pipe(v.string(), v.regex(/^\d+GB$/i)),
+  /**
+   * Heap size, e.g. "2GB", "6GB", "16GB". Four digits at most: the container
+   * limit derived from it must stay a byte count Docker accepts, because an
+   * edit removes the old container before creating the new one.
+   */
+  memory: v.pipe(v.string(), v.regex(/^\d{1,4}GB$/i)),
+  /**
+   * Extra container memory above the JVM heap, in GiB. Capped so the limit
+   * stays a finite byte count: past the float range it serializes to null,
+   * which would silently remove the limit.
+   */
+  memoryOverhead: v.optional(
+    v.pipe(v.number(), v.finite(), v.minValue(0), v.maxValue(64)),
+    1
+  ),
+  /** Disable the container RAM cap without changing the JVM heap size. */
+  unlimitedMemory: v.optional(v.boolean(), false),
   MOTD: v.string(),
   DIFFICULTY: v.string(),
   MAX_PLAYERS: v.number(),

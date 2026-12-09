@@ -127,6 +127,7 @@ export type ProvisionOptions = {
   image: string;
   env: Record<string, string>;
   labels: Record<string, string>;
+  /** RAM limit in bytes; 0 means uncapped. */
   memoryBytes?: number;
   port?: number;
   hostPort?: number;

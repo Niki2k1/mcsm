@@ -9,6 +9,8 @@ export type CreateForm = {
   /** Minecraft version as the option object the version select works with. */
   VERSION: VersionOption | null;
   memory: string | null;
+  memoryOverhead: number;
+  unlimitedMemory: boolean;
   MOTD: string;
   DIFFICULTY: "peaceful" | "easy" | "normal" | "hard";
   HARDCORE: boolean;
@@ -89,6 +91,8 @@ export const defaultCreateForm = (): CreateForm => ({
   hostPort: null,
   VERSION: null,
   memory: "2GB",
+  memoryOverhead: 1,
+  unlimitedMemory: false,
   MOTD: "",
   DIFFICULTY: "normal",
   MAX_PLAYERS: 20,

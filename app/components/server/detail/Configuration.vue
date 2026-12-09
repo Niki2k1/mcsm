@@ -113,9 +113,9 @@
         </div>
 
         <UFormField
-          label="Memory"
+          label="JVM heap memory"
           name="memory"
-          help="Heap size for the Minecraft server. The container gets 1 GB extra headroom."
+          help="The heap limit remains in effect even when container RAM is uncapped."
         >
           <div class="flex items-center gap-3 flex-wrap">
             <UTabs v-model="memory" :items="memoryOptions" :content="false" />
@@ -131,6 +131,11 @@
             </div>
           </div>
         </UFormField>
+
+        <ServerMemoryLimits
+          v-model:overhead="form.memoryOverhead"
+          v-model:unlimited="form.unlimitedMemory"
+        />
 
         <UFormField
           label="Java version"

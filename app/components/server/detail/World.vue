@@ -72,13 +72,13 @@
           <div>
             <h3 class="font-semibold">World pre-generation</h3>
             <p class="text-sm text-muted">
-              Generates the overworld in an expanding square around the center,
-              just like the vanilla world-loading screen.
+              Generates the selected dimension in an expanding square around the
+              center, just like the vanilla world-loading screen.
             </p>
           </div>
           <UBadge :color="stateBadge.color" variant="soft" size="lg">
             <UIcon
-              v-if="displayState === 'running'"
+              v-if="displayState === 'running' && progressVerified"
               name="i-heroicons-arrow-path-20-solid"
               class="animate-spin"
             />
@@ -95,11 +95,7 @@
           color="warning"
           variant="soft"
           title="Server is not running"
-          :description="
-            hasActiveTask
-              ? 'Pre-generation is paused while the server is offline. Chunky resumes the task when the server starts.'
-              : 'Start the server to begin pre-generation.'
-          "
+          description="Start the server to begin or resume pre-generation. A server restart does not guarantee that Chunky resumes automatically."
         />
         <!-- Chunky still installing hint -->
         <UAlert
@@ -110,9 +106,64 @@
           title="Chunky is installing"
           description="The server is downloading Chunky on this boot. Pre-generation can start as soon as it's loaded — usually under a minute."
         />
+        <UAlert
+          v-if="dimensionDiscoveryError"
+          icon="i-heroicons-exclamation-triangle"
+          color="warning"
+          variant="soft"
+          title="BlueMap dimension discovery unavailable"
+          description="BlueMap could not provide its dimensions. Standard choices and custom dimension IDs are still available; use Refresh dimensions to retry."
+        />
 
         <!-- Setup controls (no active task) -->
         <div v-if="!hasActiveTask" class="flex flex-wrap items-end gap-4">
+          <UFormField
+            label="Dimension"
+            help="Standard dimensions and custom IDs work without BlueMap. Refresh to reload BlueMap's dimension list when available."
+            class="w-full"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <USelectMenu
+                v-model="dimensionChoice"
+                :items="dimensionOptions"
+                value-key="value"
+                :search-input="{ placeholder: 'Search dimensions...' }"
+                :filter-fields="['label', 'value']"
+                :disabled="starting"
+                :ui="{
+                  value:
+                    'whitespace-normal wrap-anywhere text-left overflow-visible text-clip',
+                  itemLabel:
+                    'whitespace-normal wrap-anywhere overflow-visible text-clip',
+                  content: 'max-w-[calc(100vw-2rem)]',
+                }"
+                class="w-full sm:w-[min(100%,40rem)]"
+              />
+              <UButton
+                icon="i-heroicons-arrow-path-20-solid"
+                color="neutral"
+                variant="soft"
+                :loading="dimensionDiscoveryStatus === 'pending'"
+                :disabled="starting"
+                class="shrink-0"
+                @click="refreshDimensions()"
+              >
+                Refresh dimensions
+              </UButton>
+            </div>
+          </UFormField>
+          <UFormField
+            v-if="dimensionChoice === 'custom'"
+            label="Custom dimension ID"
+            help="Use the exact modded dimension ID, for example ad_astra:mars."
+          >
+            <UInput
+              v-model="form.dimension"
+              placeholder="namespace:dimension"
+              :disabled="starting"
+              @change="refreshRegions()"
+            />
+          </UFormField>
           <UFormField
             label="Radius"
             :hint="`≈ ${radiusToChunks(form.radius).toLocaleString()} chunks`"
@@ -150,7 +201,7 @@
             icon="i-heroicons-play-20-solid"
             color="success"
             :loading="starting"
-            :disabled="!server?.running"
+            :disabled="!server?.running || !isPregenDimension(form.dimension)"
             @click="start"
           >
             Start pre-generation
@@ -232,8 +283,8 @@
           />
 
           <p class="text-xs text-muted">
-            Pre-generating radius
-            {{ (task?.radius ?? 0).toLocaleString() }} blocks around
+            Pre-generating {{ task?.dimension ?? DEFAULT_PREGEN_DIMENSION }}:
+            radius {{ (task?.radius ?? 0).toLocaleString() }} blocks around
             {{ task?.centerX ?? 0 }}, {{ task?.centerZ ?? 0 }} — the world keeps
             running, but expect high CPU usage until it finishes. Progress is
             saved across server restarts.
@@ -242,24 +293,55 @@
 
         <!-- Completed / cancelled summary -->
         <UAlert
+          v-if="displayState === 'failed'"
+          icon="i-heroicons-exclamation-triangle"
+          color="error"
+          variant="soft"
+          title="Pre-generation interrupted"
+          description="The server stopped or Chunky has no active task, and completion could not be confirmed. Generated chunks remain in the world. Resume saved progress if available, or start a new run."
+        />
+        <UButton
+          v-if="displayState === 'failed'"
+          icon="i-heroicons-play-20-solid"
+          :loading="acting === 'continue'"
+          :disabled="!server?.running"
+          @click="runAction('continue')"
+        >
+          Resume saved progress
+        </UButton>
+        <UAlert
+          v-if="
+            displayState === 'running' && status?.running && !progressVerified
+          "
+          icon="i-heroicons-exclamation-triangle"
+          color="warning"
+          variant="soft"
+          title="Progress unavailable"
+          description="Live generation is not confirmed. MCSM is checking the last known task and any final completion message."
+        />
+
+        <UAlert
           v-if="displayState === 'completed'"
           icon="i-heroicons-check-circle"
           color="success"
           variant="soft"
           title="Pre-generation complete"
-          :description="`${(task?.processedChunks ?? 0).toLocaleString()} chunks generated. Players can explore the area without any generation lag.`"
+          :description="`${(task?.processedChunks ?? 0).toLocaleString()} chunks generated in ${task?.dimension ?? DEFAULT_PREGEN_DIMENSION}. Players can explore the area without any generation lag.`"
         />
 
         <!-- Map of the area: observed activity + Chunky's live position -->
         <ServerDetailPregenRadar
+          :key="form.dimension"
           class="max-w-lg mx-auto"
           :radius-blocks="vizRadius"
           :state="vizState"
-          :percent="task?.percent"
-          :center-x="task?.centerX ?? form.centerX"
-          :center-z="task?.centerZ ?? form.centerZ"
+          :percent="viewingTask ? task?.percent : null"
+          :center-x="viewingTask ? task?.centerX : form.centerX"
+          :center-z="viewingTask ? task?.centerZ : form.centerZ"
           :current="vizCurrent"
-          :generated-regions="regions?.regions"
+          :generated-regions="
+            regions?.dimension === form.dimension ? regions.regions : []
+          "
         />
       </div>
     </UCard>
@@ -295,9 +377,15 @@
 
 <script setup lang="ts">
 import { errorMessage } from "~/utils/errors";
+import {
+  DEFAULT_PREGEN_DIMENSION,
+  PREGEN_DIMENSIONS,
+  isPregenDimension,
+} from "#shared/utils/pregenDimensions";
 
 type PregenTask = {
   volume: string;
+  dimension: string;
   state: string;
   radius: number;
   centerX: number;
@@ -324,9 +412,24 @@ type PregenStatus = {
 
 const { id, server, refresh: refreshServer } = useServerDetail();
 const toast = useToast();
+const form = reactive({
+  radius: 5000,
+  centerX: 0,
+  centerZ: 0,
+  dimension: DEFAULT_PREGEN_DIMENSION,
+});
 
 const { data: status, refresh } = useFetch<PregenStatus>(
   () => `/api/server/${id.value}/pregen/status`,
+  { retry: false }
+);
+const {
+  data: discoveredDimensions,
+  error: dimensionDiscoveryError,
+  status: dimensionDiscoveryStatus,
+  refresh: refreshDimensions,
+} = useFetch<{ dimensions: string[] }>(
+  () => `/api/server/${id.value}/pregen/dimensions`,
   { retry: false }
 );
 
@@ -334,10 +437,19 @@ const { data: status, refresh } = useFetch<PregenStatus>(
 // on state changes rather than with every status poll; the live stream covers
 // progress in between.
 const { data: regions, refresh: refreshRegions } = useFetch<{
+  dimension: string;
   regions: { x: number; z: number }[];
 }>(() => `/api/server/${id.value}/pregen/regions`, {
   retry: false,
   server: false,
+  watch: false,
+  query: {
+    dimension: computed(() =>
+      isPregenDimension(form.dimension)
+        ? form.dimension
+        : DEFAULT_PREGEN_DIMENSION
+    ),
+  },
 });
 
 // Periodic fallback refresh (covers offline servers, other browser tabs, the
@@ -353,9 +465,21 @@ onUnmounted(() => {
 
 // --- Task state ---------------------------------------------------------------
 
-/** Live task pushed over SSE wins over the fetched snapshot. */
+/** A newer status poll must replace a stale streamed snapshot. */
 const liveTask = ref<PregenTask | null>(null);
-const task = computed(() => liveTask.value ?? status.value?.task ?? null);
+const task = computed(() => {
+  const stored = status.value?.task;
+  if (stored && stored.updatedAt >= (liveTask.value?.updatedAt ?? 0))
+    return stored;
+  return liveTask.value ?? stored ?? null;
+});
+const streamVerified = ref<boolean | null>(null);
+const progressVerified = computed(
+  () => streamVerified.value ?? !!status.value?.live
+);
+watch(status, () => {
+  streamVerified.value = null;
+});
 const displayState = computed(() => task.value?.state ?? "idle");
 const hasActiveTask = computed(
   () => displayState.value === "running" || displayState.value === "paused"
@@ -374,7 +498,9 @@ const installing = computed(
 const stateBadge = computed(() => {
   switch (displayState.value) {
     case "running":
-      return { label: "Generating", color: "success" as const };
+      return progressVerified.value
+        ? { label: "Generating", color: "success" as const }
+        : { label: "Progress unavailable", color: "warning" as const };
     case "paused":
       return { label: "Paused", color: "warning" as const };
     case "completed":
@@ -382,7 +508,7 @@ const stateBadge = computed(() => {
     case "cancelled":
       return { label: "Cancelled", color: "neutral" as const };
     case "failed":
-      return { label: "Failed", color: "error" as const };
+      return { label: "Interrupted", color: "error" as const };
     default:
       return { label: "Not started", color: "neutral" as const };
   }
@@ -390,16 +516,39 @@ const stateBadge = computed(() => {
 
 // --- Setup form ---------------------------------------------------------------
 
-const form = reactive({ radius: 5000, centerX: 0, centerZ: 0 });
+const availableDimensions = computed(() => [
+  ...PREGEN_DIMENSIONS,
+  ...(discoveredDimensions.value?.dimensions ?? [])
+    .filter(
+      (dimension) => !PREGEN_DIMENSIONS.some((item) => item.value === dimension)
+    )
+    .map((dimension) => ({ label: dimension, value: dimension })),
+]);
+const dimensionOptions = computed(() => [
+  ...availableDimensions.value,
+  { label: "Custom dimension", value: "custom" },
+]);
+const dimensionChoice = computed({
+  get: () =>
+    availableDimensions.value.some((item) => item.value === form.dimension)
+      ? form.dimension
+      : "custom",
+  set: (value: string) => {
+    form.dimension = value === "custom" ? "" : value;
+  },
+});
+watch(dimensionChoice, () => refreshRegions());
 
 // Prefill from the last task so re-running is one click.
 watch(
-  task,
-  (value) => {
-    if (value && !hasActiveTask.value) {
+  () => task.value?.startedAt,
+  () => {
+    const value = task.value;
+    if (value) {
       form.radius = value.radius || form.radius;
       form.centerX = value.centerX;
       form.centerZ = value.centerZ;
+      form.dimension = value.dimension ?? DEFAULT_PREGEN_DIMENSION;
     }
   },
   { immediate: true }
@@ -413,14 +562,28 @@ function radiusToChunks(radiusBlocks: number) {
 // --- Visualization bindings ----------------------------------------------------
 
 /** While configuring, the canvas previews the chosen radius (all dark). */
+const viewingTask = computed(
+  () =>
+    !!task.value &&
+    (task.value.dimension ?? DEFAULT_PREGEN_DIMENSION) === form.dimension
+);
 const vizRadius = computed(() =>
-  hasActiveTask.value || displayState.value === "completed"
+  viewingTask.value &&
+  (hasActiveTask.value || displayState.value === "completed")
     ? (task.value?.radius ?? form.radius)
     : form.radius
 );
-const vizState = computed(() => displayState.value);
+const vizState = computed(() =>
+  !viewingTask.value
+    ? "idle"
+    : displayState.value === "running" && !progressVerified.value
+      ? "paused"
+      : displayState.value
+);
 const vizCurrent = computed(() =>
-  task.value?.currentX != null && task.value?.currentZ != null
+  viewingTask.value &&
+  task.value?.currentX != null &&
+  task.value?.currentZ != null
     ? { x: task.value.currentX, z: task.value.currentZ }
     : null
 );
@@ -432,6 +595,7 @@ let source: EventSource | null = null;
 function closeStream() {
   source?.close();
   source = null;
+  streamVerified.value = false;
 }
 
 function openStream() {
@@ -440,10 +604,19 @@ function openStream() {
   source = new EventSource(`/api/server/${id.value}/pregen/stream`);
   source.onmessage = (event) => {
     const frame = JSON.parse(event.data) as
-      | { ok: true; task: PregenTask | null }
+      | {
+          ok: true;
+          task: PregenTask | null;
+          progress: { running: boolean; paused: boolean; done: boolean } | null;
+        }
       | { ok: false; statusCode: number };
 
     if (frame.ok && frame.task) {
+      streamVerified.value = !!(
+        frame.progress?.running ||
+        frame.progress?.paused ||
+        frame.progress?.done
+      );
       liveTask.value = frame.task;
       if (frame.task.state === "completed") {
         toast.add({
@@ -454,9 +627,20 @@ function openStream() {
         closeStream();
         refresh();
       }
+      if (frame.task.state === "failed") {
+        closeStream();
+        refresh();
+      }
+    } else if (frame.ok) {
+      liveTask.value = null;
+      closeStream();
+      refresh();
+    } else {
+      streamVerified.value = false;
+      refresh();
     }
-    // Error frames (server restarting, Chunky loading) are ignored — the
-    // stream stays open and recovers on its own.
+    // Transport failures invalidate live progress, but leave the stream open
+    // so it can recover when the server is ready.
   };
   source.onerror = () => {
     // Stream dropped (container recreated, server stopped) — fall back to the
@@ -468,8 +652,14 @@ function openStream() {
 // Stream only while a task is actually running — no point polling RCON
 // every 2s for idle or paused tasks.
 watch(
-  () => displayState.value === "running" && !!server.value?.running,
-  (shouldStream) => {
+  [
+    displayState,
+    () => server.value?.running,
+    () => status.value?.task?.updatedAt,
+  ],
+  () => {
+    const shouldStream =
+      displayState.value === "running" && !!server.value?.running;
     if (shouldStream) openStream();
     else closeStream();
   },
@@ -515,13 +705,14 @@ async function start() {
           radius: form.radius,
           centerX: form.centerX,
           centerZ: form.centerZ,
+          dimension: form.dimension,
         },
       }
     );
     liveTask.value = started;
     toast.add({
       title: "Pre-generation started",
-      description: `Generating a ${form.radius.toLocaleString()} block radius around ${form.centerX}, ${form.centerZ}.`,
+      description: `Generating ${form.dimension}: a ${form.radius.toLocaleString()} block radius around ${form.centerX}, ${form.centerZ}.`,
       color: "success",
     });
     await refresh();
@@ -530,11 +721,9 @@ async function start() {
     toast.add({
       title: "Could not start pre-generation",
       description:
-        statusCode === 409
-          ? "The server is not running."
-          : statusCode === 502
-            ? "Chunky did not respond — it may still be installing. Try again in a minute."
-            : errorMessage(error, "Starting pre-generation failed."),
+        statusCode === 502
+          ? "Chunky did not respond — it may still be installing. Try again in a minute."
+          : errorMessage(error, "Starting pre-generation failed."),
       color: "error",
     });
   } finally {

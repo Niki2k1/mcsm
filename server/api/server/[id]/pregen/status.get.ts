@@ -28,13 +28,17 @@ export default defineEventHandler(async (event) => {
 
   // Best-effort live reading — RCON may be down (server booting, Chunky still
   // downloading, local dev). The stored row is the fallback.
-  if (chunkyInstalled && server.running && server.volume) {
+  if (chunkyInstalled && server.volume) {
     try {
-      const progress = await withRcon(event, id, chunkyProgress);
-      task = await applyChunkyProgress(server.volume, progress);
-      live = true;
-    } catch {
-      // Keep the stored task.
+      const result = await reconcilePregenTask(event, id);
+      task = result.task;
+      live = !!(
+        result.progress?.running ||
+        result.progress?.paused ||
+        result.progress?.done
+      );
+    } catch (error) {
+      console.error("[mcsm] Could not refresh pre-generation status:", error);
     }
   }
 
