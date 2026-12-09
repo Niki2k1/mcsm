@@ -18,6 +18,7 @@
           v-model.number="overhead"
           type="number"
           :min="0"
+          :max="64"
           :step="0.5"
           :disabled="unlimited"
           class="w-24"
