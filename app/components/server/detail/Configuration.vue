@@ -540,6 +540,7 @@
 </template>
 
 <script setup lang="ts">
+import { levelTypeOptions } from "~/utils/world-generation";
 import MotdEditor from "~/components/server/motd/MotdEditor.vue";
 
 const { id, server, ping, refresh: refreshServer } = useServerDetail();
@@ -595,14 +596,6 @@ const modeOptions = [
   { label: "Creative", value: "creative" },
   { label: "Adventure", value: "adventure" },
   { label: "Spectator", value: "spectator" },
-];
-
-const levelTypeOptions = [
-  { label: "Default", value: "minecraft:normal" },
-  { label: "Superflat", value: "minecraft:flat" },
-  { label: "Large Biomes", value: "minecraft:large_biomes" },
-  { label: "Amplified", value: "minecraft:amplified" },
-  { label: "Single Biome", value: "minecraft:single_biome_surface" },
 ];
 
 const idleBehaviorOptions = [

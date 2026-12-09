@@ -45,6 +45,43 @@
       />
     </UFormField>
 
+    <fieldset class="space-y-4">
+      <legend class="font-semibold">World generation</legend>
+      <p class="text-sm text-muted">
+        These settings do not reset an existing world. Modpacks and custom
+        generators may override them.
+      </p>
+      <UFormField
+        name="SEED"
+        label="World Seed"
+        help="Text or number. Leave empty for a random seed when creating a new world."
+      >
+        <UInput
+          v-model="seed"
+          type="text"
+          :maxlength="100"
+          placeholder="Random"
+          autocomplete="off"
+          class="w-full font-mono"
+        />
+      </UFormField>
+      <UFormField name="LEVEL_TYPE" label="World Type">
+        <USelectMenu
+          v-model="form.LEVEL_TYPE"
+          :items="levelTypeOptions"
+          value-key="value"
+          class="w-full"
+        />
+      </UFormField>
+      <UFormField
+        name="GENERATE_STRUCTURES"
+        label="Generate Structures"
+        help="Allow structure generation where supported by the selected world generator."
+      >
+        <UCheckbox v-model="form.GENERATE_STRUCTURES" />
+      </UFormField>
+    </fieldset>
+
     <!-- BlueMap is a plugin/mod, so it only applies to mod-capable types. -->
     <UFormField
       v-if="bluemapSupported"
@@ -58,6 +95,7 @@
 </template>
 
 <script setup lang="ts">
+import { levelTypeOptions } from "~/utils/world-generation";
 import MotdEditor from "~/components/server/motd/MotdEditor.vue";
 
 type KeysOfType<V> = {
@@ -145,6 +183,7 @@ const formFields: FormField[] = [
 ];
 
 const form = useCreateForm();
+const seed = useNullableFormField("SEED");
 
 const bluemapSupported = computed(() =>
   ["PAPER", "FABRIC", "FORGE", "NEOFORGE", "AUTO_CURSEFORGE"].includes(
