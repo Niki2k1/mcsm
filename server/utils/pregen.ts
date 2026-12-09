@@ -52,6 +52,17 @@ export type PregenState =
 
 // Chunky removes its active task before all pending chunk callbacks finish.
 const COMPLETION_GRACE_MS = 30_000;
+
+/**
+ * Chunky's completion message as the console logger prints it, after Docker's
+ * timestamp. The message has to follow the logger prefix directly: a chat line
+ * quoting it sits behind the player name and must never end a task.
+ */
+const CHUNKY_FINISHED_LOG =
+  /^\S+\s+(?:\[[^\]]*\]\s*)+:\s+\[Chunky\] Task finished for (.+?)\.(?:\s|$)/i;
+
+/** Chunky's `format_start_confirm` prompt: a saved task exists for the world. */
+const CHUNKY_START_CONFIRM = /a task was already started for this world/i;
 const missingTasks = new Map<
   string,
   { since: number; startedAt: number | null }
@@ -192,7 +203,9 @@ export function parseChunkyProgress(
   const raw = stripMinecraftFormatting(response);
   const taskWorld =
     /task\s+(?:running|finished|paused|stopped)\s+for\s+(.+?)\.(?:\s|$)/i;
-  const lines = raw.split("\n");
+  // Mod loaders return a command's messages over RCON without a separator,
+  // so two tasks arrive as one line; Chunky's prefix marks each message.
+  const lines = raw.split(/\n|(?=\[Chunky\] )/);
   const matching = world
     ? lines.filter((line) => taskWorld.exec(line)?.[1] === world)
     : lines;
@@ -236,9 +249,7 @@ export function findChunkyCompletion(
     const timestamp = /^(\d{4}-\d{2}-\d{2}T\S+)/.exec(line);
     if (!timestamp || !(Date.parse(timestamp[1]!) >= startedAt)) continue;
     const text = stripMinecraftFormatting(line);
-    const finished = /\[Chunky\].*Task finished for (.+?)\.(?:\s|$)/i.exec(
-      text
-    );
+    const finished = CHUNKY_FINISHED_LOG.exec(text);
     if (!finished || finished[1] !== world) continue;
     return parseChunkyProgress(text);
   }
@@ -280,7 +291,21 @@ export async function chunkyStart(
   await rcon.send("chunky shape square");
   await rcon.send(`chunky center ${opts.centerX} ${opts.centerZ}`);
   await rcon.send(`chunky radius ${opts.radiusBlocks}`);
-  const response = await rcon.send("chunky start");
+  let response = await rcon.send("chunky start");
+
+  // Chunky keeps the saved task of an interrupted run and asks before
+  // replacing it. A start from MCSM always means a fresh run (resuming is its
+  // own action), so only this prompt is confirmed; every other reply that is
+  // not a started task stays an error.
+  if (CHUNKY_START_CONFIRM.test(stripMinecraftFormatting(response))) {
+    response = await rcon.send("chunky confirm");
+
+    if (isSilentReply(response)) {
+      const progress = await chunkyProgress(rcon, opts.world);
+      if (progress.running) return response;
+    }
+  }
+
   requireChunkyResponse(response, /task started in\b/i);
   return response;
 }
@@ -312,16 +337,35 @@ function requireChunkyResponse(response: string, accepted: RegExp) {
   });
 }
 
+/**
+ * On Paper the reply to `chunky confirm` only reaches the RCON connection that
+ * received the prompt. The dev transport opens one connection per command, so
+ * there the confirmed action runs but its reply comes back empty. An empty
+ * reply therefore says nothing; the task list has to settle it.
+ */
+function isSilentReply(response: string) {
+  return stripMinecraftFormatting(response).trim() === "";
+}
+
 /** Cancel discards saved progress, so Chunky asks for confirmation. */
 export async function chunkyCancel(rcon: RconConnection, world?: string) {
   const response = await rcon.send(`chunky cancel${world ? ` ${world}` : ""}`);
-  if (/confirm/i.test(response)) {
-    const confirmed = await rcon.send("chunky confirm");
-    if (world) requireChunkyResponse(confirmed, /task cancelled for\b/i);
-    return confirmed;
+
+  if (!/confirm/i.test(response)) {
+    if (world) requireChunkyResponse(response, /task cancelled for\b/i);
+    return response;
   }
-  if (world) requireChunkyResponse(response, /task cancelled for\b/i);
-  return response;
+
+  const confirmed = await rcon.send("chunky confirm");
+  if (!world) return confirmed;
+
+  if (isSilentReply(confirmed)) {
+    const progress = await chunkyProgress(rcon, world);
+    if (!progress.running) return confirmed;
+  }
+
+  requireChunkyResponse(confirmed, /task cancelled for\b/i);
+  return confirmed;
 }
 
 export async function chunkyProgress(

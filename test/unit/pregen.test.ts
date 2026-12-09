@@ -16,7 +16,11 @@ import type { PregenTask } from "../../server/utils/pregen";
 import { demuxDockerLogs } from "../../server/utils/dockerLogs";
 import * as v from "valibot";
 import { pregenDimensionSchema } from "../../server/schema/pregen.schema";
-import { parseBluemapDimensions } from "../../server/utils/bluemap";
+import {
+  bluemapMapsDir,
+  listBluemapDimensions,
+  parseBluemapMapDimensions,
+} from "../../server/utils/bluemap";
 import type { H3Event } from "h3";
 
 vi.mock(
@@ -329,6 +333,52 @@ describe("Chunky reconciliation", () => {
     ).toBe(true);
   });
 
+  it("accepts the completion line of every console log format", () => {
+    const finished =
+      "[Chunky] Task finished for minecraft:overworld. Processed: 441 chunks (100.00%), Total time: 0:00:06";
+
+    for (const prefix of [
+      // Fabric 1.21.1, as captured from a real server.
+      "[17:19:14] [Server thread/INFO]:",
+      "[12:06:02] [Server thread/INFO] [minecraft/MinecraftServer]:",
+      "[12:05:00 INFO]:",
+    ]) {
+      expect(
+        findChunkyCompletion(
+          `2026-12-05T12:05:00.000000000Z ${prefix} ${finished}\n`,
+          startedAt,
+          "minecraft:overworld"
+        )
+      ).toMatchObject({ done: true, processed: 441 });
+    }
+
+    // Paper 1.21.1, as captured from a real server.
+    expect(
+      findChunkyCompletion(
+        "2026-12-09T17:28:16.711565086Z [17:28:16 INFO]: [Chunky] Task finished for world. Processed: 441 chunks (100.00%), Total time: 0:00:05\n",
+        startedAt,
+        "world"
+      )
+    ).toMatchObject({ done: true, processed: 441 });
+  });
+
+  it("ignores a chat message that quotes Chunky's completion line", () => {
+    for (const chat of [
+      "[12:05:00] [Server thread/INFO]: <Steve> [Chunky] Task finished for minecraft:overworld. Processed: 1 chunks (100.00%)",
+      "[12:05:00] [Server thread/INFO]: [Not Secure] <Steve> [Chunky] Task finished for minecraft:overworld. Processed: 1 chunks (100.00%)",
+      "[12:05:00 INFO]: <Steve> [Chunky] Task finished for minecraft:overworld. Processed: 1 chunks (100.00%)",
+      "[12:05:00] [Server thread/INFO] [minecraft/MinecraftServer]: <Steve> [Chunky] Task finished for minecraft:overworld.",
+    ]) {
+      expect(
+        findChunkyCompletion(
+          `2026-12-05T12:05:00.000000000Z ${chat}\n`,
+          startedAt,
+          "minecraft:overworld"
+        )
+      ).toBeNull();
+    }
+  });
+
   it("does not turn a rejected continue or start into a running task", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await expect(
@@ -379,10 +429,12 @@ describe("Chunky reconciliation", () => {
     });
 
     describe("BlueMap dimension discovery", () => {
+      const runInVolume = vi.fn();
+
       async function discover(
-        running: boolean,
         chunky: boolean,
-        bluemap: boolean
+        bluemap: boolean,
+        volume: string | null = "mc-test"
       ) {
         vi.stubGlobal(
           "defineEventHandler",
@@ -394,73 +446,90 @@ describe("Chunky reconciliation", () => {
         vi.stubGlobal("serverTypeSupportsPregen", () => true);
         vi.stubGlobal("hasChunky", () => chunky);
         vi.stubGlobal("hasBluemap", () => bluemap);
-        vi.stubGlobal("parseBluemapDimensions", parseBluemapDimensions);
+        vi.stubGlobal("listBluemapDimensions", listBluemapDimensions);
+        vi.stubGlobal("runInVolume", runInVolume);
         vi.stubGlobal("useDocker", () => ({
-          getServer: async () => ({ running, config: { type: "FORGE" } }),
+          // Stopped on purpose: the map configs are readable without RCON.
+          getServer: async () => ({
+            running: false,
+            volume,
+            config: { type: "FORGE" },
+          }),
         }));
         const { default: handler } =
           await import("../../server/api/server/[id]/pregen/dimensions.get");
         return handler({} as H3Event);
       }
 
+      beforeEach(() => runInVolume.mockReset());
+
       it.each([
-        [false, true, true],
-        [true, false, true],
-        [true, true, false],
+        [false, true, "mc-test"],
+        [true, false, "mc-test"],
+        [true, true, null],
       ])(
-        "skips discovery without a running server and both integrations",
-        async (running, chunky, bluemap) => {
-          expect(await discover(running, chunky, bluemap)).toEqual({
+        "skips discovery without both integrations and a data volume",
+        async (chunky, bluemap, volume) => {
+          expect(await discover(chunky, bluemap, volume)).toEqual({
             dimensions: [],
           });
-          expect(withRcon).not.toHaveBeenCalled();
+          expect(runInVolume).not.toHaveBeenCalled();
         }
       );
 
-      it("queries the read-only BlueMap maps command when both integrations are present", async () => {
-        const send = vi.fn(
-          async () => "Maps loaded by BlueMap:\n   World: world#ad_astra:mars"
-        );
-        withRcon.mockImplementation(async (_event, _id, callback) =>
-          callback({ send })
-        );
-        expect(await discover(true, true, true)).toEqual({
+      it("reads the map configs from the volume, without RCON, for a stopped server", async () => {
+        runInVolume.mockResolvedValue('dimension: "ad_astra:mars"\r\n');
+
+        expect(await discover(true, true)).toEqual({
           dimensions: ["ad_astra:mars"],
         });
-        expect(send).toHaveBeenCalledExactlyOnceWith("bluemap maps");
+        expect(runInVolume).toHaveBeenCalledExactlyOnceWith(
+          "mc-test",
+          expect.stringContaining('"/data/config/bluemap/maps"/*.conf')
+        );
+        expect(withRcon).not.toHaveBeenCalled();
       });
 
-      it("extracts, validates and deduplicates dimension IDs independently of map names", () => {
+      it("looks in the plugin folder on Paper", () => {
+        expect(bluemapMapsDir("PAPER")).toBe("plugins/BlueMap/maps");
+        expect(bluemapMapsDir("NEOFORGE")).toBe("config/bluemap/maps");
+      });
+
+      it("extracts, validates and deduplicates dimension IDs from map configs", () => {
+        // First three lines as BlueMap 5.7 writes them on a Fabric server.
         expect(
-          parseBluemapDimensions(
-            "§aMaps loaded by BlueMap:§r\n" +
-              " - renamed-map (Mars)\n\u00a0\u00a0\u00a0World: world#ad_astra:mars\n   Last Update: -\n" +
-              " - custom-view (Another view)\n   World: world#ad_astra:mars\n" +
-              " - default (Overworld)\n   World: world#minecraft:overworld\n" +
-              " - orbit (Moon)\n   World: world#example:orbit/moon\n"
+          parseBluemapMapDimensions(
+            'dimension: "minecraft:overworld"\n' +
+              'dimension: "minecraft:the_end"\n' +
+              'dimension: "minecraft:the_nether"\n' +
+              'dimension: "ad_astra:mars"\n' +
+              '  dimension: "ad_astra:mars"\n' +
+              "dimension: example:orbit/moon\n"
           )
         ).toEqual([
           "ad_astra:mars",
           "example:orbit/moon",
           "minecraft:overworld",
+          "minecraft:the_end",
+          "minecraft:the_nether",
         ]);
       });
 
-      it("accepts an explicitly empty map list", () => {
-        expect(parseBluemapDimensions("Maps loaded by BlueMap:\n")).toEqual([]);
+      it("returns no dimensions when no map config matches", () => {
+        expect(parseBluemapMapDimensions("")).toEqual([]);
       });
 
-      it.each([
-        "Unknown command",
-        "Maps loaded by BlueMap:\n - renamed-map (Mars)",
-        "Maps loaded by BlueMap:\n   World: world#example:../outside",
-        "Maps loaded by BlueMap:\n   World: unknown-world-format",
-      ])(
-        "rejects unsupported or invalid metadata instead of inventing dimension IDs",
-        (response) => {
-          expect(() => parseBluemapDimensions(response)).toThrow();
-        }
-      );
+      it("skips invalid IDs instead of inventing dimension IDs", () => {
+        expect(
+          parseBluemapMapDimensions(
+            'dimension: "example:../outside"\n' +
+              'dimension: "no-namespace"\n' +
+              'dimension: "a:b; rm -rf /"\n' +
+              'world: "world"\n' +
+              'dimension: "minecraft:the_end"\n'
+          )
+        ).toEqual(["minecraft:the_end"]);
+      });
     });
 
     it.each([
@@ -507,6 +576,50 @@ describe("Chunky reconciliation", () => {
       error.mockRestore();
     });
 
+    it("confirms Chunky's saved-task prompt so a new run can replace an interrupted one", async () => {
+      const send = vi.fn(async (command: string) => {
+        if (command.startsWith("chunky world "))
+          return "[Chunky] World changed to world.";
+        if (command === "chunky start")
+          return "[Chunky] A task was already started for this world. To continue running it, type '/chunky continue'. To start a new task, type '/chunky confirm'.";
+        if (command === "chunky confirm")
+          return "[Chunky] Task started in world for the square region centered at 0, 0 with radius 100.";
+        return "Selection updated.";
+      });
+
+      const response = await chunkyStart(
+        { send },
+        { world: "world", centerX: 0, centerZ: 0, radiusBlocks: 100 }
+      );
+
+      expect(response).toContain("Task started in world");
+      expect(send.mock.calls.map(([command]) => command).slice(-2)).toEqual([
+        "chunky start",
+        "chunky confirm",
+      ]);
+    });
+
+    it("never confirms any other Chunky prompt on start", async () => {
+      const send = vi.fn(async (command: string) => {
+        if (command.startsWith("chunky world "))
+          return "[Chunky] World changed to world.";
+        if (command === "chunky start")
+          return "[Chunky] The server only has 1 GB disk space remaining, but the estimated disk space required for the task is 5 GB. If you wish to start anyway, type '/chunky confirm'.";
+        return "Selection updated.";
+      });
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      await expect(
+        chunkyStart(
+          { send },
+          { world: "world", centerX: 0, centerZ: 0, radiusBlocks: 100 }
+        )
+      ).rejects.toMatchObject({ statusCode: 409 });
+
+      expect(send).not.toHaveBeenCalledWith("chunky confirm");
+      error.mockRestore();
+    });
+
     it("targets pause, resume and cancel at the saved world only", async () => {
       const send = vi.fn(async (command: string) => {
         if (command.startsWith("chunky pause"))
@@ -525,6 +638,70 @@ describe("Chunky reconciliation", () => {
         "chunky cancel ad_astra:mars",
         "chunky confirm",
       ]);
+    });
+
+    it("settles a confirm that comes back empty by the task list", async () => {
+      // Captured on Paper 1.21.1 with Chunky 1.4.40 through the dev transport:
+      // the confirmed action runs, its reply goes to the connection that asked.
+      const replies = (progress: string) =>
+        vi.fn(async (command: string) => {
+          if (command.startsWith("chunky world "))
+            return "[Chunky] World changed to world_nether.";
+          if (command === "chunky start")
+            return "[Chunky] A task was already started for this world. To continue running it, type '/chunky continue'. To start a new task, type '/chunky confirm'.";
+          if (command.startsWith("chunky cancel"))
+            return "[Chunky] Cancelled tasks cannot be continued. If you are sure you want to cancel, type '/chunky confirm'.";
+          if (command === "chunky confirm") return "";
+          if (command === "chunky progress") return progress;
+          return "Selection updated.";
+        });
+      const running =
+        "[Chunky] Task running for world_nether. Processed: 183 chunks (0.29%), ETA: 0:00:00, Rate: 0.0 cps, Current: 0, 0";
+      const idle = "[Chunky] No tasks running.";
+      const start = {
+        world: "world_nether",
+        centerX: 0,
+        centerZ: 0,
+        radiusBlocks: 2000,
+      };
+      const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      await expect(
+        chunkyStart({ send: replies(running) }, start)
+      ).resolves.toBe("");
+      await expect(
+        chunkyStart({ send: replies(idle) }, start)
+      ).rejects.toMatchObject({ statusCode: 409 });
+
+      await expect(
+        chunkyCancel({ send: replies(idle) }, "world_nether")
+      ).resolves.toBe("");
+      await expect(
+        chunkyCancel({ send: replies(running) }, "world_nether")
+      ).rejects.toMatchObject({ statusCode: 409 });
+
+      error.mockRestore();
+    });
+
+    it("separates two tasks that RCON returns as one unbroken line", () => {
+      // Captured from Fabric 1.21.1 with Chunky 1.4.23: no newline in between.
+      const joined =
+        "[Chunky] Task running for minecraft:overworld. Processed: 83 chunks (0.06%), ETA: 2:05:21, Rate: 18.9 cps, Current: 9, 4" +
+        "[Chunky] Task running for minecraft:the_nether. Processed: 58 chunks (0.04%), ETA: 0:36:02, Rate: 65.7 cps, Current: 5, 1";
+
+      expect(parseChunkyProgress(joined, "minecraft:the_nether")).toMatchObject(
+        { running: true, noTasks: false, processed: 58, percent: 0.04 }
+      );
+      expect(parseChunkyProgress(joined, "minecraft:overworld")).toMatchObject({
+        running: true,
+        noTasks: false,
+        processed: 83,
+        current: { x: 9, z: 4 },
+      });
+      expect(parseChunkyProgress(joined, "minecraft:the_end")).toMatchObject({
+        running: false,
+        noTasks: true,
+      });
     });
 
     it("does not mix another dimension's completion with the selected task's progress", () => {

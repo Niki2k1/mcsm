@@ -310,7 +310,9 @@
           Resume saved progress
         </UButton>
         <UAlert
-          v-if="hasActiveTask && status?.running && !progressVerified"
+          v-if="
+            displayState === 'running' && status?.running && !progressVerified
+          "
           icon="i-heroicons-exclamation-triangle"
           color="warning"
           variant="soft"

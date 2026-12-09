@@ -45,25 +45,19 @@ export function hasBluemap(projects: string | null | undefined): boolean {
   return hasModrinthProject(projects, BLUEMAP_SLUG);
 }
 
-/** Extract actual dimension IDs, not configurable map IDs or display names. */
-export function parseBluemapDimensions(response: string): string[] {
-  const text = stripMinecraftFormatting(response);
-  if (!/Maps loaded by BlueMap:/i.test(text)) {
-    throw new Error("BlueMap did not return its loaded maps");
+/**
+ * Dimension IDs from the `dimension:` lines of BlueMap's map configs (grep
+ * output, one match per line). Anything that is not a usable dimension ID is
+ * skipped, so one odd map config never hides the others.
+ */
+export function parseBluemapMapDimensions(output: string): string[] {
+  const dimensions = new Set<string>();
+
+  for (const line of output.split("\n")) {
+    const match = /^\s*dimension:\s*"?([^"\s]+)"?\s*$/.exec(line);
+    if (match && isPregenDimension(match[1]!)) dimensions.add(match[1]!);
   }
 
-  const dimensions = new Set<string>();
-  for (const line of text.split("\n")) {
-    if (!/^\s*World:/i.test(line)) continue;
-    const match = /^\s*World:\s*.+#(\S+)\s*$/i.exec(line);
-    if (!match || !isPregenDimension(match[1]!)) {
-      throw new Error("BlueMap returned unsupported dimension metadata");
-    }
-    dimensions.add(match[1]!);
-  }
-  if (dimensions.size === 0 && /^\s*-\s+\S/m.test(text)) {
-    throw new Error("BlueMap's loaded maps do not include dimension metadata");
-  }
   return [...dimensions].sort();
 }
 
@@ -75,6 +69,28 @@ export function bluemapConfPath(type: string | null | undefined): string {
   return type === "PAPER"
     ? "plugins/BlueMap/core.conf"
     : "config/bluemap/core.conf";
+}
+
+/** BlueMap's per-map config folder, next to core.conf. */
+export function bluemapMapsDir(type: string | null | undefined): string {
+  return type === "PAPER" ? "plugins/BlueMap/maps" : "config/bluemap/maps";
+}
+
+/**
+ * Dimensions BlueMap has a map for, read from its map configs in the volume
+ * rather than over RCON: BlueMap 5.7's `bluemap maps` only lists map IDs,
+ * while every map config names its dimension. Works for stopped servers too.
+ */
+export async function listBluemapDimensions(
+  id: string,
+  type: string | null | undefined
+): Promise<string[]> {
+  // No match (or no maps folder yet) is an empty list, not an error.
+  const out = await runInVolume(
+    id,
+    `grep -hE '^[[:space:]]*dimension:' "/data/${bluemapMapsDir(type)}"/*.conf 2>/dev/null`
+  );
+  return parseBluemapMapDimensions(out.replace(/\r/g, ""));
 }
 
 /**
