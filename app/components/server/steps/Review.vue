@@ -45,7 +45,11 @@
           }}
         </ReviewRow>
         <ReviewRow
-          v-if="form.JAVA_VERSION && form.JAVA_VERSION !== 'latest'"
+          v-if="
+            runtimeFeatures(form.type).java &&
+            form.JAVA_VERSION &&
+            form.JAVA_VERSION !== 'latest'
+          "
           label="Java"
         >
           {{ form.JAVA_VERSION }}
@@ -146,6 +150,7 @@ import {
   serverTypeSupportsVoiceChat,
   VOICE_CHAT_DEFAULT_PORT,
 } from "#shared/utils/voiceChat";
+import { runtimeFeatures } from "#shared/utils/serverRuntimes";
 import vanilla from "~/assets/vanilla.webp";
 import ftb from "~/assets/ftb.svg";
 import curseforge from "~/assets/curseforge.svg";
@@ -154,6 +159,7 @@ import paper from "~/assets/paper.svg";
 import fabric from "~/assets/fabric.png";
 import forge from "~/assets/forge.svg";
 import neoforge from "~/assets/neoforge.svg";
+import calcite from "~/assets/calcite.svg";
 
 const form = useCreateForm();
 const { state } = useServerModal();
@@ -173,6 +179,7 @@ const typeMeta = computed(() => {
     FABRIC: { name: "Fabric", icon: fabric },
     FORGE: { name: "Forge", icon: forge },
     NEOFORGE: { name: "NeoForge", icon: neoforge },
+    CALCITE: { name: "Calcite", icon: calcite },
   };
 
   return form.value.type ? types[form.value.type] : null;

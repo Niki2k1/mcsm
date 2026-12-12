@@ -120,7 +120,6 @@ function dirname(path: string): string {
  */
 export async function runInVolume(id: string, script: string): Promise<string> {
   const { docker, getServer } = useDocker();
-  const config = useRuntimeConfig();
 
   const server = await getServer(id);
   if (!server.volume) {
@@ -130,9 +129,8 @@ export async function runInVolume(id: string, script: string): Promise<string> {
     });
   }
 
-  const image = config.docker?.image || "itzg/minecraft-server";
   const helper = await docker.createContainer({
-    Image: image,
+    Image: await volumeToolsImage(),
     Entrypoint: ["/bin/sh", "-c"],
     Cmd: [script],
     Tty: true, // un-multiplexed stdout, so logs() is plain text
@@ -545,6 +543,18 @@ export async function moveEntry(
 }
 
 /**
+ * Image for the file helpers. Their scripts need GNU find/mv (`-printf`,
+ * `mv -T`), which alpine's busybox lacks; the itzg image has them. It is
+ * pulled on demand because a host that only runs Calcite servers may not have
+ * it yet.
+ */
+export async function volumeToolsImage(): Promise<string> {
+  const image = useRuntimeConfig().docker?.image || "itzg/minecraft-server";
+  await useDocker().ensureImage(image);
+  return image;
+}
+
+/**
  * Run a command (argv, no shell unless the command is one) in a throwaway
  * container with the server's volume mounted read-write.
  */
@@ -553,7 +563,6 @@ async function runWriteHelper(
   argv: string[]
 ): Promise<{ exitCode: number; output: string }> {
   const { docker, getServer } = useDocker();
-  const config = useRuntimeConfig();
 
   const server = await getServer(id);
   if (!server.volume) {
@@ -565,7 +574,7 @@ async function runWriteHelper(
 
   const [entrypoint, ...args] = argv;
   const helper = await docker.createContainer({
-    Image: config.docker?.image || "itzg/minecraft-server",
+    Image: await volumeToolsImage(),
     Entrypoint: [entrypoint!],
     Cmd: args,
     Tty: true, // un-multiplexed output, so logs() is plain text

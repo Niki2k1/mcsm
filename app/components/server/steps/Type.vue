@@ -64,6 +64,11 @@ import paper from "~/assets/paper.svg";
 import fabric from "~/assets/fabric.png";
 import forge from "~/assets/forge.svg";
 import neoforge from "~/assets/neoforge.svg";
+import calcite from "~/assets/calcite.svg";
+import {
+  CALCITE_MINECRAFT_VERSION,
+  runtimeFeatures,
+} from "#shared/utils/serverRuntimes";
 
 const form = useCreateForm();
 
@@ -184,7 +189,27 @@ const types: {
     icon: neoforge,
     customFields: [versionField],
   },
+  {
+    name: "Calcite",
+    value: "CALCITE",
+    description: `Experimental server written from scratch, without Java. Minecraft ${CALCITE_MINECRAFT_VERSION} only; no plugins or mods.`,
+    icon: calcite,
+  },
 ];
+
+// A runtime without a version picker ships one version; store it so the
+// server's details show what it runs.
+watch(
+  () => form.value.type,
+  (type) => {
+    if (!runtimeFeatures(type).versionSelect) {
+      form.value.VERSION = {
+        label: CALCITE_MINECRAFT_VERSION,
+        value: CALCITE_MINECRAFT_VERSION,
+      };
+    }
+  }
+);
 
 const choosenType = computed(() =>
   types.find((type) => type.value === form.value.type)

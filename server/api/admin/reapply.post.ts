@@ -7,11 +7,8 @@
  * Volumes (worlds) are always preserved.
  */
 export default defineEventHandler(async (event) => {
-  const config = useRuntimeConfig(event);
   const { listServers, getServer, removeServer, provisionServer } =
     useDocker(event);
-  const image = config.docker?.image || "itzg/minecraft-server";
-
   const servers = await listServers();
 
   let applied = 0;
@@ -30,7 +27,9 @@ export default defineEventHandler(async (event) => {
       await removeServer(server.id, { removeVolume: false });
       await provisionServer({
         name,
-        image,
+        // The spec's image, not the global one: it carries the runtime
+        // (itzg/Calcite) and the Java variant tag.
+        image: spec.image,
         env: spec.env,
         labels: spec.labels,
         memoryBytes: spec.memoryBytes,
@@ -39,6 +38,8 @@ export default defineEventHandler(async (event) => {
         voiceChat: spec.voiceChat,
         volume,
         volumeSource: existing.volumeSource ?? undefined,
+        restartPolicy: spec.restartPolicy,
+        stopTimeout: spec.stopTimeout,
       });
 
       applied++;

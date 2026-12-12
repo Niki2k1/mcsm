@@ -155,6 +155,7 @@ export default defineEventHandler(async (event) => {
       volume: spec.volume,
       volumeSource: targetSource,
       restartPolicy: spec.restartPolicy,
+      stopTimeout: spec.stopTimeout,
     });
 
     await recordActivity(spec.volume, "duplicated", `from ${server.name}`);

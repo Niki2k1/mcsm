@@ -8,6 +8,9 @@ import { buildServerSpec } from "../../server/utils/serverSpec";
 vi.mock("#shared/utils/voiceChat", async () => {
   return import("../../shared/utils/voiceChat");
 });
+vi.mock("#shared/utils/serverRuntimes", async () => {
+  return import("../../shared/utils/serverRuntimes");
+});
 
 function input(overrides: Record<string, unknown> = {}) {
   return {

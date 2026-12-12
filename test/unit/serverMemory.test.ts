@@ -8,6 +8,10 @@ vi.mock(
   "#shared/utils/voiceChat",
   () => import("../../shared/utils/voiceChat")
 );
+vi.mock(
+  "#shared/utils/serverRuntimes",
+  () => import("../../shared/utils/serverRuntimes")
+);
 
 const GiB = 1024 ** 3;
 

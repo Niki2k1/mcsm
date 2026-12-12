@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { serverConfigSchema } from "../../../schema/server.schema";
+import { serverRuntime } from "#shared/utils/serverRuntimes";
 
 /**
  * Variant targets a server can migrate to. Modpack types (FTBA,
@@ -56,6 +57,15 @@ export default defineEventHandler(async (event) => {
     throw createError({
       statusCode: 400,
       statusMessage: "Server has no world volume",
+    });
+  }
+  // The swap relies on the itzg image resolving the software from TYPE; a
+  // Calcite volume also carries a world from a Minecraft version the itzg
+  // types may not offer yet.
+  if (serverRuntime(server.config.type) !== "itzg") {
+    throw createError({
+      statusCode: 400,
+      statusMessage: "This server type can't switch variants",
     });
   }
   const fromType = server.config.type;

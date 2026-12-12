@@ -25,6 +25,7 @@ export const serverConfigSchema = v.object({
     "FABRIC",
     "FORGE",
     "NEOFORGE",
+    "CALCITE",
   ]),
   name: v.string(),
   domain: v.string(),

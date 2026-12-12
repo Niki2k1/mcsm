@@ -31,6 +31,7 @@ export default defineEventHandler(async (event) => {
       voiceChat: spec.voiceChat,
       volume: spec.volume,
       restartPolicy: spec.restartPolicy,
+      stopTimeout: spec.stopTimeout,
     });
 
     await recordActivity(spec.volume, "created", `${data.type} server`);
