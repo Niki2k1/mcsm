@@ -53,6 +53,9 @@
         <ReviewRow v-if="bluemapEnabled" label="BlueMap">
           <BoolBadge :value="true" />
         </ReviewRow>
+        <ReviewRow v-if="form.MODRINTH_PROJECTS" label="Modrinth projects">
+          {{ form.MODRINTH_PROJECTS }}
+        </ReviewRow>
         <ReviewRow v-if="form.FTB_MODPACK_ID" label="Modpack ID">
           {{ form.FTB_MODPACK_ID }}
         </ReviewRow>

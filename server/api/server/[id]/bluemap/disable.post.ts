@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { serverConfigSchema } from "../../../../schema/server.schema";
+import { removeModrinthProject } from "../../../../../shared/utils/modrinthProjects";
 
 /**
  * Disable BlueMap: clear the config flag and recreate the container. BlueMap's
@@ -28,6 +29,10 @@ export default defineEventHandler(async (event) => {
   const data = v.parse(serverConfigSchema, {
     ...existing.config,
     BLUEMAP: false,
+    MODRINTH_PROJECTS: removeModrinthProject(
+      existing.config.MODRINTH_PROJECTS,
+      "bluemap"
+    ),
   });
 
   try {

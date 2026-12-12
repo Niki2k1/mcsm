@@ -213,7 +213,16 @@ export async function findCompatibleVersion(
   loader: string,
   gameVersion: string
 ): Promise<ModrinthVersion | null> {
-  const versions = await modrinthFetch<ModrinthVersion[]>(
+  const versions = await findCompatibleVersions(idOrSlug, loader, gameVersion);
+  return versions[0] ?? null;
+}
+
+export async function findCompatibleVersions(
+  idOrSlug: string,
+  loader: string,
+  gameVersion: string
+): Promise<ModrinthVersion[]> {
+  return modrinthFetch<ModrinthVersion[]>(
     `/project/${encodeURIComponent(idOrSlug)}/version`,
     {
       query: {
@@ -222,7 +231,6 @@ export async function findCompatibleVersion(
       },
     }
   );
-  return versions[0] ?? null;
 }
 
 export async function getProject(idOrSlug: string): Promise<ModrinthProject> {

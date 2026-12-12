@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { parseModrinthProjects } from "../../../../../shared/utils/modrinthProjects";
 
 /**
  * Hash-based update check for a server's installed jars.

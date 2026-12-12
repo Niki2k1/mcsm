@@ -1,6 +1,8 @@
 import type { H3Event } from "h3";
 import type { ServerConfig } from "../schema/server.schema";
 import type { ActivityAction } from "./activity";
+import { resolveBluemapVersion } from "./minecraft/bluemapVersion";
+import { addModrinthProject } from "../../shared/utils/modrinthProjects";
 import {
   activeVoicePort,
   pickVoicePort,
@@ -49,8 +51,10 @@ export async function buildServerSpec(
      * and passing them again would undo changes made there.
      */
     newWorld?: boolean;
+    bluemapResolved?: boolean;
   } = {}
 ) {
+  if (!options.bluemapResolved) data = await resolveBluemapVersion(data);
   const config = useRuntimeConfig(event);
   const secrets = await useSecrets().getAll();
   const subdomain = sanitize(data.subdomain ?? data.name);
@@ -183,7 +187,7 @@ export async function buildServerSpec(
   const voicePort = activeVoicePort(data);
   if (voicePort)
     modrinthProjects = addModrinthProject(modrinthProjects, VOICE_CHAT_SLUG);
-  if (modrinthProjects) {
+  if (modrinthProjects !== null && modrinthProjects !== undefined) {
     env.MODRINTH_PROJECTS = modrinthProjects;
     // Auto-installed projects often have required dependencies — e.g. Chunky
     // and BlueMap on Fabric need fabric-api — so let the itzg image resolve
@@ -281,7 +285,8 @@ export async function recreateServer(
   data: ServerConfig,
   activityDetail: string,
   action: ActivityAction = "edited",
-  volumeSource?: string
+  volumeSource?: string,
+  options: { bluemapResolved?: boolean } = {}
 ) {
   const { getServer, removeServer, provisionServer } = useDocker(event);
 
@@ -290,7 +295,7 @@ export async function recreateServer(
     excludeId: existing.id,
     previous: existing.config?.voicePort,
   });
-  const spec = await buildServerSpec(data, event);
+  const spec = await buildServerSpec(data, event, options);
 
   // Reuse the original container name and volume so the world survives even
   // if the display name / subdomain changed.

@@ -9,6 +9,10 @@ import { pregenTasks } from "../db/schema";
 import { demuxDockerLogs } from "./dockerLogs";
 import { worldRegionRoot } from "./minecraft/locations";
 import {
+  addModrinthProject,
+  hasModrinthProject,
+} from "../../shared/utils/modrinthProjects";
+import {
   DEFAULT_PREGEN_DIMENSION,
   isPregenDimension,
 } from "#shared/utils/pregenDimensions";
