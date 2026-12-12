@@ -45,14 +45,16 @@ export default defineEventHandler(async (event) => {
   if (wasRunning) await stopServer(id);
 
   // 3. Delete the world folders — the base world plus the per-dimension
-  //    folders Paper-family servers create.
+  //    folders Paper-family servers create, and Calcite's crash-recovery
+  //    journal for the level, which would otherwise replay old changes into
+  //    the fresh world.
   await ensureImage(HELPER_IMAGE);
   const { exitCode, output } = await runHelper(
     docker,
     [
       "sh",
       "-c",
-      `rm -rf "/data/${level}" "/data/${level}_nether" "/data/${level}_the_end"`,
+      `rm -rf "/data/${level}" "/data/${level}_nether" "/data/${level}_the_end" "/data/rescue/${level}"`,
     ],
     [`${server.volumeSource}:/data`]
   );

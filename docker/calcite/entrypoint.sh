@@ -1,8 +1,8 @@
 #!/bin/sh
 # Applies MCSM's settings (itzg variable names, see CALCITE_ENV_KEYS in
 # server/utils/serverSpec.ts) to the server files, then hands over to Calcite.
-# Like the itzg image, only variables that are set touch the files: everything
-# else in server.properties stays as Calcite or the user left it.
+# Only variables that are set touch the files: everything else in
+# server.properties stays as Calcite or the user left it.
 set -eu
 
 PROPS=/data/server.properties
@@ -20,12 +20,14 @@ set_prop() {
   ' "$file" >"$file.mcsm" && mv "$file.mcsm" "$file"
 }
 
-# prop <ENV_NAME> <property-key>
+# prop <ENV_NAME> <property-key>. An unset variable leaves the key alone; a
+# set one, even empty, is written, so MCSM can switch settings back off.
+# Values arrive escaped for .properties (MCSM does it, see escapeProperty).
 prop() {
-  eval "value=\${$1-}"
-  # Unset or empty leaves the existing value alone, as itzg does.
-  [ -n "$value" ] && set_prop "$PROPS" "$2" "$value"
-  return 0
+  eval "isset=\${$1+x}"
+  [ -n "$isset" ] || return 0
+  eval "value=\${$1}"
+  set_prop "$PROPS" "$2" "$value"
 }
 
 if [ "${EULA:-}" = "true" ] || [ "${EULA:-}" = "TRUE" ]; then

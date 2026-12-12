@@ -153,6 +153,20 @@ describe("buildServerSpec (Calcite)", () => {
     );
   });
 
+  it("escapes a two-line MOTD for server.properties", async () => {
+    const spec = await buildServerSpec(calcite({ MOTD: "§aLine 1\n§bC:\\x" }));
+    expect(spec.env.MOTD).toBe("§aLine 1\\n§bC:\\\\x");
+  });
+
+  it("sends switched-off settings explicitly so they don't stick", async () => {
+    const spec = await buildServerSpec(calcite({ HARDCORE: false }));
+    expect(spec.env).toMatchObject({
+      HARDCORE: "false",
+      ENABLE_COMMAND_BLOCK: "false",
+      RESOURCE_PACK: "",
+    });
+  });
+
   it("leaves existing worlds' player lists alone", async () => {
     const spec = await buildServerSpec(
       calcite({ operators: [{ name: "Notch", uuid: "a" }] })

@@ -198,15 +198,18 @@ const types: {
 ];
 
 // A runtime without a version picker ships one version; store it so the
-// server's details show what it runs.
+// server's details show what it runs, and drop it again when switching back
+// so the other types don't inherit a version they may not offer.
 watch(
   () => form.value.type,
-  (type) => {
+  (type, previous) => {
     if (!runtimeFeatures(type).versionSelect) {
       form.value.VERSION = {
         label: CALCITE_MINECRAFT_VERSION,
         value: CALCITE_MINECRAFT_VERSION,
       };
+    } else if (previous && !runtimeFeatures(previous).versionSelect) {
+      form.value.VERSION = null;
     }
   }
 );

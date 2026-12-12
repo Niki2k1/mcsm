@@ -79,6 +79,24 @@ export const CALCITE_ENV_KEYS = [
   "MCSM_WHITELIST_JSON",
 ] as const;
 
+/** Passed through as-is: not single server.properties values. */
+const RAW_CALCITE_KEYS = new Set([
+  "EULA",
+  "CUSTOM_SERVER_PROPERTIES",
+  "ICON",
+  "TZ",
+  "MCSM_OPS_JSON",
+  "MCSM_WHITELIST_JSON",
+]);
+
+/**
+ * Escape a value for a .properties line, the way Java writes them: a
+ * two-line MOTD holds a real newline, which would otherwise end the line.
+ */
+export function escapeProperty(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n");
+}
+
 /**
  * Narrow the shared env to Calcite's entrypoint. Ops and whitelist are seeded
  * as finished JSON files: unlike itzg, the entrypoint can't look names up, and
@@ -89,9 +107,25 @@ function calciteEnv(
   env: Record<string, string>,
   newWorld: boolean
 ): Record<string, string> {
+  // The itzg env omits switched-off settings and relies on the image's
+  // defaults; the entrypoint leaves unset keys alone, so turning one off has
+  // to be sent explicitly or the old value would stick in server.properties.
+  const explicit: Record<string, string> = {
+    HARDCORE: String(data.HARDCORE ?? false),
+    ENABLE_COMMAND_BLOCK: String(data.ENABLE_COMMAND_BLOCK ?? false),
+    HIDE_ONLINE_PLAYERS: String(data.HIDE_ONLINE_PLAYERS ?? false),
+    RESOURCE_PACK: data.RESOURCE_PACK ?? "",
+    RESOURCE_PACK_SHA1: data.RESOURCE_PACK_SHA1 ?? "",
+    RESOURCE_PACK_ENFORCE: String(data.RESOURCE_PACK_ENFORCE ?? false),
+    LEVEL: data.LEVEL || "world",
+    LEVEL_TYPE: data.LEVEL_TYPE ?? "minecraft:normal",
+    PLAYER_IDLE_TIMEOUT: String(data.PLAYER_IDLE_TIMEOUT ?? 0),
+  };
   const result: Record<string, string> = {};
   for (const key of CALCITE_ENV_KEYS) {
-    if (env[key] !== undefined) result[key] = env[key];
+    const value = env[key] ?? explicit[key];
+    if (value === undefined) continue;
+    result[key] = RAW_CALCITE_KEYS.has(key) ? value : escapeProperty(value);
   }
   if (!newWorld) return result;
 
