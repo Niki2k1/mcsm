@@ -25,6 +25,7 @@ export type CreateForm = {
   CF_SLUG: string | null;
   CF_API_KEY: string | null;
   CF_FILE_ID: string | null;
+  CF_EXCLUDE_MODS: string | null;
 
   // Gameplay
   MODE: "survival" | "creative" | "adventure" | "spectator";
@@ -70,6 +71,8 @@ export type CreateForm = {
   // Integrations
   /** BlueMap 3D web map (Paper/Fabric/Forge/NeoForge only). */
   BLUEMAP: boolean;
+  BLUEMAP_LOADER: "paper" | "fabric" | "forge" | "neoforge" | null;
+  BLUEMAP_GAME_VERSION: string | null;
   /** Simple Voice Chat on its own published UDP port. */
   VOICE_CHAT: boolean;
   /** `null` = assigned by the server. */
@@ -107,6 +110,7 @@ export const defaultCreateForm = (): CreateForm => ({
   CF_SLUG: null,
   CF_API_KEY: null,
   CF_FILE_ID: null,
+  CF_EXCLUDE_MODS: null,
 
   // Gameplay
   MODE: "survival",
@@ -143,6 +147,8 @@ export const defaultCreateForm = (): CreateForm => ({
 
   // Integrations
   BLUEMAP: false,
+  BLUEMAP_LOADER: null,
+  BLUEMAP_GAME_VERSION: null,
   VOICE_CHAT: false,
   voicePort: null,
 
@@ -167,7 +173,9 @@ export const setCreateForm = (initial?: Partial<CreateForm> | null) => {
 export type NullableStringKey = {
   [K in keyof CreateForm]-?: CreateForm[K] extends string | null
     ? null extends CreateForm[K]
-      ? K
+      ? string extends NonNullable<CreateForm[K]>
+        ? K
+        : never
       : never
     : never;
 }[keyof CreateForm];

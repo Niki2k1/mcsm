@@ -1,6 +1,8 @@
 import type { H3Event } from "h3";
 import type { ServerConfig } from "../schema/server.schema";
 import type { ActivityAction } from "./activity";
+import { resolveBluemapVersion } from "./minecraft/bluemapVersion";
+import { addModrinthProject } from "../../shared/utils/modrinthProjects";
 import {
   activeVoicePort,
   pickVoicePort,
@@ -49,8 +51,10 @@ export async function buildServerSpec(
      * and passing them again would undo changes made there.
      */
     newWorld?: boolean;
+    bluemapResolved?: boolean;
   } = {}
 ) {
+  if (!options.bluemapResolved) data = await resolveBluemapVersion(data);
   const config = useRuntimeConfig(event);
   const secrets = await useSecrets().getAll();
   const subdomain = sanitize(data.subdomain ?? data.name);
@@ -97,6 +101,8 @@ export async function buildServerSpec(
   const cfApiKey = secrets.CURSEFORGE_API_KEY || data.CF_API_KEY;
   if (cfApiKey) env.CF_API_KEY = cfApiKey;
   if (data.CF_FILE_ID) env.CF_FILE_ID = data.CF_FILE_ID;
+  if (data.type === "AUTO_CURSEFORGE" && data.CF_EXCLUDE_MODS)
+    env.CF_EXCLUDE_MODS = data.CF_EXCLUDE_MODS;
   if (options.newWorld) {
     // Names, not UUIDs: given a bare UUID itzg writes the entry with an empty
     // name, which the Players tab couldn't display. SKIP guards against a
@@ -183,7 +189,7 @@ export async function buildServerSpec(
   const voicePort = activeVoicePort(data);
   if (voicePort)
     modrinthProjects = addModrinthProject(modrinthProjects, VOICE_CHAT_SLUG);
-  if (modrinthProjects) {
+  if (modrinthProjects !== null && modrinthProjects !== undefined) {
     env.MODRINTH_PROJECTS = modrinthProjects;
     // Auto-installed projects often have required dependencies — e.g. Chunky
     // and BlueMap on Fabric need fabric-api — so let the itzg image resolve
@@ -278,26 +284,42 @@ export async function assignVoicePort(
 export async function recreateServer(
   event: H3Event | undefined,
   serverId: string,
-  data: ServerConfig,
+  data: ServerConfig | ((current: ServerConfig | null) => ServerConfig),
   activityDetail: string,
   action: ActivityAction = "edited",
-  volumeSource?: string
+  volumeSource?: string,
+  options: { bluemapResolved?: boolean } = {}
 ) {
   const { getServer, removeServer, provisionServer } = useDocker(event);
 
   const existing = await getServer(serverId);
+  if (typeof data === "function") data = data(existing.config);
   data = await assignVoicePort(event, data, {
     excludeId: existing.id,
     previous: existing.config?.voicePort,
   });
-  const spec = await buildServerSpec(data, event);
+  const spec = await buildServerSpec(data, event, options);
 
   // Reuse the original container name and volume so the world survives even
   // if the display name / subdomain changed.
   const name = existing.containerName || spec.name;
   const volume = existing.volume || spec.volume;
 
-  await removeServer(serverId, { removeVolume: false });
+  try {
+    await removeServer(existing.containerId, { removeVolume: false });
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "statusCode" in error &&
+      (error.statusCode === 404 || error.statusCode === 409)
+    )
+      throw createError({
+        statusCode: 409,
+        statusMessage: "Server changed while saving; refresh and try again",
+      });
+    throw error;
+  }
 
   const container = await provisionServer({
     name,

@@ -72,6 +72,7 @@ export const serverConfigSchema = v.object({
   CF_SLUG: v.nullable(v.string()),
   CF_API_KEY: v.nullable(v.string()),
   CF_FILE_ID: v.nullable(v.string()),
+  CF_EXCLUDE_MODS: v.nullish(v.pipe(v.string(), v.maxLength(8192)), null),
 
   // --- Gameplay --------------------------------------------------------------
   MODE: v.optional(
@@ -165,6 +166,11 @@ export const serverConfigSchema = v.object({
    * plugin/mod-capable types (Paper/Fabric/Forge/NeoForge).
    */
   BLUEMAP: v.optional(v.boolean(), false),
+  BLUEMAP_LOADER: v.nullish(
+    v.picklist(["paper", "fabric", "forge", "neoforge"]),
+    null
+  ),
+  BLUEMAP_GAME_VERSION: v.nullish(v.pipe(v.string(), v.maxLength(100)), null),
   /**
    * Simple Voice Chat, auto-installed from Modrinth. Needs its own UDP port
    * published on the host because Infrarust only proxies TCP.

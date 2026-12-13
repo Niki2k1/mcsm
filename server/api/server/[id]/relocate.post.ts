@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { resolveBluemapVersion } from "../../../utils/minecraft/bluemapVersion";
 
 /**
  * Move a server's world to where the current `NUXT_DOCKER_DATA_ROOT` puts new
@@ -70,6 +71,8 @@ export default defineEventHandler(async (event) => {
     });
   }
 
+  const config = await resolveBluemapVersion(server.config);
+
   // Files must not change while they are compared or copied.
   if (server.running) await stopServer(id);
 
@@ -112,10 +115,11 @@ export default defineEventHandler(async (event) => {
   const recreated = await recreateServer(
     event,
     id,
-    server.config,
+    config,
     `${from} → ${to}${mode === "copied" ? " (copied)" : ""}`,
     "storage-relocated",
-    to
+    to,
+    { bluemapResolved: true }
   );
 
   return { id: recreated.id, mode, from, to };

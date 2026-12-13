@@ -24,6 +24,7 @@ export type ActivityAction =
   | "variant-changed"
   | "jars-uploaded"
   | "jars-updated"
+  | "modpack-mods-changed"
   | "jar-deleted"
   | "config-edited"
   | "files-uploaded"

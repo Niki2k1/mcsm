@@ -18,6 +18,14 @@
         <div>
           <p class="font-semibold">{{ type.name }}</p>
           <p class="text-sm text-muted">{{ type.description }}</p>
+          <UBadge
+            v-if="type.value === 'AUTO_CURSEFORGE'"
+            color="primary"
+            variant="soft"
+            class="mt-2"
+          >
+            Client-only mod detection
+          </UBadge>
         </div>
       </button>
     </div>

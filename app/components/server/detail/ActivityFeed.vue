@@ -187,6 +187,12 @@ const STYLES: Record<
     bg: "bg-info/10",
     text: "text-info",
   },
+  "modpack-mods-changed": {
+    label: "Mods enabled or disabled",
+    icon: "i-heroicons-puzzle-piece-20-solid",
+    bg: "bg-info/10",
+    text: "text-info",
+  },
   "jar-deleted": {
     label: "Jar deleted",
     icon: "i-heroicons-trash-20-solid",

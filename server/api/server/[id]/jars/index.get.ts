@@ -24,7 +24,7 @@ export default defineEventHandler(async (event) => {
   }
 
   try {
-    return await listJars(id, dir);
+    return await listJars(id, dir, server.config?.type === "AUTO_CURSEFORGE");
   } catch (error) {
     console.error(error);
     throw createError({

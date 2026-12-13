@@ -56,6 +56,7 @@ export default defineEventHandler(async (event) => {
     );
     return { id: result.id, alreadyEnabled: false };
   } catch (error) {
+    if (isError(error) && error.statusCode === 409) throw error;
     console.error(error);
     throw createError({
       statusCode: 500,

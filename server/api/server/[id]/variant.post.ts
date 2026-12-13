@@ -1,5 +1,6 @@
 import * as v from "valibot";
 import { serverConfigSchema } from "../../../schema/server.schema";
+import { resolveBluemapVersion } from "../../../utils/minecraft/bluemapVersion";
 
 /**
  * Variant targets a server can migrate to. Modpack types (FTBA,
@@ -66,6 +67,23 @@ export default defineEventHandler(async (event) => {
     });
   }
 
+  const config = await resolveBluemapVersion(
+    v.parse(serverConfigSchema, {
+      ...server.config,
+      type,
+      FTB_MODPACK_ID: null,
+      FTB_MODPACK_VERSION_ID: null,
+      CF_SLUG: null,
+      CF_FILE_ID: null,
+      CF_EXCLUDE_MODS: null,
+      SPIGET_RESOURCES:
+        type === "PAPER" ? server.config.SPIGET_RESOURCES : null,
+      MODRINTH_PROJECTS: serverTypeSupportsJars(type)
+        ? server.config.MODRINTH_PROJECTS
+        : null,
+    })
+  );
+
   // 1. Safety net: everything (world, plugins, mods, configs) becomes a
   //    regular backup before a single file is touched.
   const backup = await createBackup(event, id, `Before migration to ${type}`);
@@ -107,29 +125,16 @@ export default defineEventHandler(async (event) => {
   }
   invalidateLoaderCache(server.volume);
 
-  // 4. Switch the type and drop settings other variants can't use. Re-parse so
-  //    configs stored by older versions pick up current defaults.
-  const config = v.parse(serverConfigSchema, {
-    ...server.config,
-    type,
-    FTB_MODPACK_ID: null,
-    FTB_MODPACK_VERSION_ID: null,
-    CF_SLUG: null,
-    CF_FILE_ID: null,
-    SPIGET_RESOURCES: type === "PAPER" ? server.config.SPIGET_RESOURCES : null,
-    MODRINTH_PROJECTS: serverTypeSupportsJars(type)
-      ? server.config.MODRINTH_PROJECTS
-      : null,
-  });
-
-  // 5. Recreate the container — it boots the new variant, and the itzg image
+  // 4. Recreate the container — it boots the new variant, and the itzg image
   //    downloads the matching server software on the way up.
   const result = await recreateServer(
     event,
     id,
     config,
     `${fromType} → ${type} (backup #${backup.id})`,
-    "variant-changed"
+    "variant-changed",
+    undefined,
+    { bluemapResolved: true }
   );
 
   return {

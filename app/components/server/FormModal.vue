@@ -20,6 +20,9 @@
         <template #properties>
           <ServerStepsServerProperties />
         </template>
+        <template #mods>
+          <ServerStepsMods />
+        </template>
         <template #review>
           <ServerStepsReview />
         </template>
@@ -74,6 +77,8 @@
 </template>
 
 <script setup lang="ts">
+import { errorMessage } from "~/utils/errors";
+
 const { state, close } = useServerModal();
 const form = useCreateForm();
 const toast = useToast();
@@ -93,6 +98,11 @@ const steps = [
     title: "Server Properties",
     icon: "i-heroicons-cog-6-tooth-20-solid",
     slot: "properties" as const,
+  },
+  {
+    title: "Mods & Plugins",
+    icon: "i-heroicons-puzzle-piece",
+    slot: "mods" as const,
   },
   {
     title: "Review",
@@ -147,9 +157,10 @@ async function submit() {
   } catch (error) {
     toast.add({
       title: "Error",
-      description: isEdit.value
-        ? "Failed to update server."
-        : "Failed to create server.",
+      description: errorMessage(
+        error,
+        isEdit.value ? "Failed to update server." : "Failed to create server."
+      ),
       color: "error",
     });
   } finally {

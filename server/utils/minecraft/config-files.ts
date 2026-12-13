@@ -118,7 +118,11 @@ function dirname(path: string): string {
  * volume mounted, returning its stdout. Used for the file listing, jar
  * hashing (jars.ts) and modpack loader detection (locations.ts).
  */
-export async function runInVolume(id: string, script: string): Promise<string> {
+export async function runInVolume(
+  id: string,
+  script: string,
+  requireSuccess = false
+): Promise<string> {
   const { docker, getServer } = useDocker();
   const config = useRuntimeConfig();
 
@@ -145,7 +149,13 @@ export async function runInVolume(id: string, script: string): Promise<string> {
 
   try {
     await helper.start();
-    await helper.wait();
+    const result = await helper.wait();
+    if (requireSuccess && result.StatusCode !== 0) {
+      throw createError({
+        statusCode: 500,
+        statusMessage: "Could not read server data",
+      });
+    }
     const buffer = (await helper.logs({
       stdout: true,
       stderr: false,

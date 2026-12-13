@@ -53,6 +53,9 @@
         <ReviewRow v-if="bluemapEnabled" label="BlueMap">
           <BoolBadge :value="true" />
         </ReviewRow>
+        <ReviewRow v-if="form.MODRINTH_PROJECTS" label="Modrinth projects">
+          {{ form.MODRINTH_PROJECTS }}
+        </ReviewRow>
         <ReviewRow v-if="form.FTB_MODPACK_ID" label="Modpack ID">
           {{ form.FTB_MODPACK_ID }}
         </ReviewRow>
@@ -67,6 +70,12 @@
         </ReviewRow>
         <ReviewRow v-if="form.CF_FILE_ID" label="CurseForge File ID">
           {{ form.CF_FILE_ID }}
+        </ReviewRow>
+        <ReviewRow
+          v-if="form.type === 'AUTO_CURSEFORGE' && form.CF_EXCLUDE_MODS"
+          label="Excluded CurseForge mods"
+        >
+          {{ form.CF_EXCLUDE_MODS }}
         </ReviewRow>
       </dl>
     </UCard>

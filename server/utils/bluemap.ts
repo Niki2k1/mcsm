@@ -1,4 +1,5 @@
 import type { H3Event } from "h3";
+import { hasModrinthProject } from "../../shared/utils/modrinthProjects";
 import { isPregenDimension } from "#shared/utils/pregenDimensions";
 
 /**
