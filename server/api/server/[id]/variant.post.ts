@@ -75,6 +75,7 @@ export default defineEventHandler(async (event) => {
       FTB_MODPACK_VERSION_ID: null,
       CF_SLUG: null,
       CF_FILE_ID: null,
+      CF_EXCLUDE_MODS: null,
       SPIGET_RESOURCES:
         type === "PAPER" ? server.config.SPIGET_RESOURCES : null,
       MODRINTH_PROJECTS: serverTypeSupportsJars(type)
