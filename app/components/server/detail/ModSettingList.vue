@@ -2,7 +2,7 @@
   <UCard>
     <template #header>
       <div class="flex items-start gap-3">
-        <div class="rounded-lg bg-primary/10 p-2 text-primary">
+        <div class="hidden rounded-lg bg-primary/10 p-2 text-primary sm:block">
           <UIcon :name="icon" class="size-5 block" />
         </div>
         <div class="min-w-0 flex-1">
@@ -12,73 +12,101 @@
               entries.length
             }}</UBadge>
           </div>
-          <p class="text-sm text-muted">{{ description }}</p>
         </div>
+        <USwitch
+          v-model="advanced"
+          size="sm"
+          label="Advanced"
+          :aria-label="`Advanced mode for ${title}`"
+          :disabled="disabled || (!advanced && pending)"
+          class="shrink-0"
+        />
+      </div>
+      <p class="mt-2 text-sm text-muted">{{ description }}</p>
+      <div v-if="$slots.actions" class="mt-3 flex flex-wrap gap-2">
+        <slot name="actions" />
       </div>
     </template>
     <div class="space-y-4">
-      <div v-if="entries.length" class="max-h-80 overflow-y-auto space-y-2">
-        <div
-          v-for="(entry, index) in entries"
-          :key="`${index}:${entry}`"
-          class="flex items-center gap-2 rounded-lg bg-elevated/50 px-3 py-2"
-        >
-          <UIcon
-            name="i-heroicons-puzzle-piece-20-solid"
-            class="size-4 shrink-0 text-muted"
-          />
-          <span class="min-w-0 flex-1 break-all font-mono text-sm">{{
-            entry
-          }}</span>
-          <UButton
-            icon="i-heroicons-pencil-square-20-solid"
-            color="neutral"
-            variant="ghost"
-            size="xs"
-            :aria-label="`Edit ${entry}`"
-            :disabled="disabled || editing !== null"
-            @click="editEntry(index)"
-          />
-          <UButton
-            icon="i-heroicons-trash-20-solid"
-            color="error"
-            variant="ghost"
-            size="xs"
-            :aria-label="`Remove ${entry}`"
-            :disabled="disabled || editing !== null"
-            @click="removeEntry(index)"
-          />
-        </div>
-      </div>
-      <p v-else class="py-2 text-sm text-muted">{{ emptyMessage }}</p>
       <UFormField
-        :label="
-          editing === null ? inputLabel : `Edit ${inputLabel.toLowerCase()}`
-        "
-        :error="inputError || undefined"
+        v-if="advanced"
+        :label="`${title} (comma or newline separated)`"
       >
-        <div class="flex flex-wrap gap-2">
-          <UInput
-            v-model="input"
-            :disabled="disabled"
-            :placeholder="placeholder"
-            class="min-w-40 flex-1 font-mono"
-            @keydown.enter.prevent="applyEntry"
-          />
-          <UButton :disabled="disabled || !input.trim()" @click="applyEntry">
-            {{ editing === null ? "Add" : "Update" }}
-          </UButton>
-          <UButton
-            v-if="editing !== null"
-            color="neutral"
-            variant="ghost"
-            :disabled="disabled"
-            @click="clearInput"
-          >
-            Cancel
-          </UButton>
-        </div>
+        <UTextarea
+          v-model="value"
+          :disabled="disabled"
+          :maxlength="kind === 'exclusions' ? 8192 : undefined"
+          :rows="5"
+          class="w-full font-mono"
+        />
       </UFormField>
+      <template v-else>
+        <div v-if="entries.length" class="max-h-80 overflow-y-auto space-y-2">
+          <div
+            v-for="(entry, index) in entries"
+            :key="`${index}:${entry}`"
+            class="flex items-center gap-2 rounded-lg bg-elevated/50 px-3 py-2"
+          >
+            <UIcon
+              name="i-heroicons-puzzle-piece-20-solid"
+              class="size-4 shrink-0 text-muted"
+            />
+            <span class="min-w-0 flex-1 break-all text-sm">
+              <span class="font-mono">{{ entry }}</span>
+              <span v-if="labels?.[entry]" class="text-muted">
+                &#123;{{ labels[entry] }}&#125;
+              </span>
+            </span>
+            <UButton
+              icon="i-heroicons-pencil-square-20-solid"
+              color="neutral"
+              variant="ghost"
+              size="xs"
+              :aria-label="`Edit ${entry}`"
+              :disabled="disabled || editing !== null"
+              @click="editEntry(index)"
+            />
+            <UButton
+              icon="i-heroicons-trash-20-solid"
+              color="error"
+              variant="ghost"
+              size="xs"
+              :aria-label="`Remove ${entry}`"
+              :disabled="disabled || editing !== null"
+              @click="removeEntry(index)"
+            />
+          </div>
+        </div>
+        <p v-else class="py-2 text-sm text-muted">{{ emptyMessage }}</p>
+        <UFormField
+          :label="
+            editing === null ? inputLabel : `Edit ${inputLabel.toLowerCase()}`
+          "
+          :error="inputError || undefined"
+        >
+          <div class="flex flex-wrap gap-2">
+            <UInput
+              v-model="input"
+              :disabled="disabled"
+              :placeholder="placeholder"
+              class="min-w-40 flex-1 font-mono"
+              @keydown.enter.prevent="applyEntry"
+            />
+            <UButton :disabled="disabled || !input.trim()" @click="applyEntry">
+              {{ editing === null ? "Add" : "Update" }}
+            </UButton>
+            <UButton
+              v-if="editing !== null"
+              color="neutral"
+              variant="ghost"
+              :disabled="disabled"
+              @click="clearInput"
+            >
+              Cancel
+            </UButton>
+          </div>
+        </UFormField>
+      </template>
       <p v-if="note" class="text-xs text-muted">{{ note }}</p>
     </div>
   </UCard>
@@ -98,6 +126,7 @@ const props = defineProps<{
   emptyMessage: string;
   note?: string;
   disabled?: boolean;
+  labels?: Record<string, string>;
   resetKey: number;
 }>();
 const value = defineModel<string>({ required: true });
@@ -107,6 +136,7 @@ const input = ref("");
 const inputError = ref("");
 const editing = ref<number | null>(null);
 const editingValue = ref("");
+const advanced = ref(false);
 
 watch([input, editing], () => {
   pending.value = !!input.value.trim() || editing.value !== null;

@@ -79,7 +79,10 @@ export function applyModSettings(
       : {}),
     ...(config.type === "AUTO_CURSEFORGE" &&
     draft.exclusions !== original.exclusions
-      ? { CF_EXCLUDE_MODS: draft.exclusions || null }
+      ? {
+          CF_EXCLUDE_MODS:
+            parseModrinthProjects(draft.exclusions).join(",") || null,
+        }
       : {}),
   };
 }

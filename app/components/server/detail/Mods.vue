@@ -30,7 +30,22 @@
           note="Exclusions don't cover override files. Existing files may remain until the pack is force-synchronized; disable installed modpack files in the modpack list."
           :disabled="savingSettings"
           :reset-key="settingsResetKey"
-        />
+          :labels="exclusionNames"
+        >
+          <template #actions>
+            <UButton
+              color="neutral"
+              variant="soft"
+              size="xs"
+              icon="i-heroicons-magnifying-glass"
+              :loading="resolvingExclusions"
+              :disabled="savingSettings || !numericExclusions.length"
+              @click="resolveExclusions"
+            >
+              Resolve names
+            </UButton>
+          </template>
+        </ServerDetailModSettingList>
         <UAlert
           v-if="settingsConflict"
           color="warning"
@@ -529,6 +544,7 @@
 
 <script setup lang="ts">
 import type { DropdownMenuItem } from "@nuxt/ui";
+import { parseModrinthProjects } from "#shared/utils/modrinthProjects";
 import { errorMessage } from "~/utils/errors";
 import {
   applyModSettings,
@@ -562,6 +578,58 @@ const kindLabel = computed(() =>
 
 const modrinthProjects = ref("");
 const excludedMods = ref("");
+const exclusionNames = ref<Record<string, string>>({});
+const resolvingExclusions = ref(false);
+const numericExclusions = computed(() =>
+  [...new Set(parseModrinthProjects(excludedMods.value))].filter((entry) =>
+    /^\d+$/.test(entry)
+  )
+);
+async function resolveExclusions() {
+  const serverId = id.value;
+  const entries = numericExclusions.value;
+  const valid = entries.filter((entry) => {
+    const number = Number(entry);
+    return Number.isSafeInteger(number) && number > 0;
+  });
+  const ids = [...new Set(valid.map(Number))];
+  resolvingExclusions.value = true;
+  try {
+    const result = ids.length
+      ? await $fetch<{ names: Record<string, string> }>(
+          `/api/server/${serverId}/curseforge-mod-names`,
+          { method: "POST", body: { ids } }
+        )
+      : { names: {} };
+    if (serverId !== id.value) return;
+    for (const entry of valid) {
+      const name = result.names[String(Number(entry))];
+      if (name) exclusionNames.value[entry] = name;
+      else delete exclusionNames.value[entry];
+    }
+    const unresolved =
+      entries.length -
+      valid.filter((entry) => result.names[String(Number(entry))]).length;
+    toast.add({
+      title: unresolved
+        ? "Some mod names could not be resolved"
+        : "Mod names resolved",
+      description: unresolved
+        ? `${unresolved} numeric ${unresolved === 1 ? "entry was" : "entries were"} not found or invalid.`
+        : undefined,
+      color: unresolved ? "warning" : "success",
+    });
+  } catch (error) {
+    if (serverId !== id.value) return;
+    toast.add({
+      title: "Could not resolve CurseForge mod names",
+      description: errorMessage(error, "Try again later."),
+      color: "error",
+    });
+  } finally {
+    resolvingExclusions.value = false;
+  }
+}
 const originalProjects = ref("");
 const originalExclusions = ref("");
 const savingSettings = ref(false);
@@ -619,7 +687,10 @@ watch(
 watch(
   () => server.value?.id,
   (current, previous) => {
-    if (previous && current && current !== previous) resetModSettings();
+    if (previous && current && current !== previous) {
+      exclusionNames.value = {};
+      resetModSettings();
+    }
   }
 );
 function confirmLeaveModSettings() {

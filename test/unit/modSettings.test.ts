@@ -73,6 +73,16 @@ describe("mod installation settings", () => {
       ).CF_EXCLUDE_MODS
     ).toBe("123");
   });
+
+  it("serializes advanced exclusion edits as comma-separated project IDs", () => {
+    const config = { ...defaultCreateForm(), type: "AUTO_CURSEFORGE" };
+    const result = applyModSettings(
+      config,
+      { projects: "", exclusions: "" },
+      { projects: "", exclusions: "123\n 456, sodium" }
+    );
+    expect(result.CF_EXCLUDE_MODS).toBe("123,456,sodium");
+  });
 });
 
 describe("editable mod lists", () => {
