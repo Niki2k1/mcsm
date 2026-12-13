@@ -55,12 +55,21 @@ describe("server memory", () => {
     expect(parseMemory("16GB", 8, false).limitBytes).toBe(24 * GiB);
   });
 
-  it.each([-1, NaN, Infinity, "2", null])(
+  it.each([-1, 64.5, 1e10, 1e300, NaN, Infinity, "2", null])(
     "rejects invalid overhead %s",
     (memoryOverhead) => {
       expect(() => config({ memoryOverhead })).toThrow();
     }
   );
+
+  it("accepts overhead up to the cap", () => {
+    expect(config({ memoryOverhead: 64 }).memoryOverhead).toBe(64);
+  });
+
+  it("rejects a heap size whose container limit Docker could not represent", () => {
+    expect(config({ memory: "9999GB" }).memory).toBe("9999GB");
+    expect(() => config({ memory: "99999999999GB" })).toThrow();
+  });
 
   it("rejects a non-boolean uncapped override", () => {
     expect(() => config({ unlimitedMemory: "true" })).toThrow();

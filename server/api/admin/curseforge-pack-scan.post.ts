@@ -34,6 +34,7 @@ export default defineEventHandler(async (event) => {
       statusMessage:
         "Set a CurseForge API key in Admin → Secrets to inspect the pack",
     });
+  const apiKey: string = key;
 
   let data: Uint8Array;
   let filename: string;
@@ -99,7 +100,7 @@ export default defineEventHandler(async (event) => {
           {
             method: "POST",
             headers: {
-              "x-api-key": key,
+              "x-api-key": apiKey,
               "User-Agent": "mcsm (github.com/Niki2k1/mcsm)",
             },
             body: { [field]: ids.slice(i, i + 50) },
