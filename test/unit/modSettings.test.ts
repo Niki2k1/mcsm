@@ -4,6 +4,7 @@ import {
   applyModSettings,
   modSettingsConflict,
   readModSettings,
+  updateModSettingsList,
 } from "../../app/utils/modSettings";
 
 describe("mod installation settings", () => {
@@ -20,6 +21,7 @@ describe("mod installation settings", () => {
       projects: "chunky,bluemap:5.3",
       exclusions: "123,456",
     });
+
     expect(result).toMatchObject({
       MODRINTH_PROJECTS: "chunky,bluemap:5.3",
       CF_EXCLUDE_MODS: "123,456",
@@ -70,5 +72,40 @@ describe("mod installation settings", () => {
         { projects: "", exclusions: "456" }
       ).CF_EXCLUDE_MODS
     ).toBe("123");
+  });
+});
+
+describe("editable mod lists", () => {
+  it("adds multiple entries and edits a pinned project without affecting others", () => {
+    const added = updateModSettingsList(
+      "chunky",
+      "fabric-api, bluemap:5.3",
+      "projects"
+    );
+    expect(added).toBe("chunky,fabric-api,bluemap:5.3");
+    expect(updateModSettingsList(added, "bluemap:6.0", "projects", 2)).toBe(
+      "chunky,fabric-api,bluemap:6.0"
+    );
+  });
+
+  it("rejects duplicate projects, including differently pinned versions", () => {
+    expect(() =>
+      updateModSettingsList("bluemap:5.3", "BlueMap:6.0", "projects")
+    ).toThrow("already");
+    expect(() =>
+      updateModSettingsList("chunky", "fabric-api FABRIC-API", "projects")
+    ).toThrow("already");
+  });
+
+  it("rejects invalid edits and oversized exclusions", () => {
+    expect(() => updateModSettingsList("a,b", "c,d", "projects", 0)).toThrow(
+      "one existing"
+    );
+    expect(() => updateModSettingsList("a", "project:", "projects")).toThrow(
+      "optional version"
+    );
+    expect(() =>
+      updateModSettingsList("", "a".repeat(8193), "exclusions")
+    ).toThrow("8192");
   });
 });

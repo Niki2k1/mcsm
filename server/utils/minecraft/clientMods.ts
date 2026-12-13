@@ -17,6 +17,26 @@ export function curseForgeModNames(bytes: Buffer): Set<string> {
   );
 }
 
+export async function readCurseForgeModNames(
+  id: string
+): Promise<Set<string> | null> {
+  const manifest = await readDataFile(
+    id,
+    ".curseforge-manifest.json",
+    10 * 1024 * 1024
+  );
+  if (!manifest) return null;
+  try {
+    return curseForgeModNames(manifest);
+  } catch (error) {
+    console.error("[mcsm] Invalid CurseForge manifest:", error);
+    throw createError({
+      statusCode: 500,
+      statusMessage: "Could not read CurseForge installation manifest",
+    });
+  }
+}
+
 export function classifyClientMods(
   hashes: Record<string, string>,
   packNames: Set<string>,

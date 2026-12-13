@@ -1,351 +1,443 @@
 <template>
   <div class="space-y-6">
-    <UCard v-if="server?.config">
-      <template #header>
-        <div>
-          <h3 class="font-semibold">Automatic mod installation</h3>
-          <p class="text-sm text-muted">
-            Saving recreates the container and restarts the server. World data
-            is kept.
-          </p>
-        </div>
-      </template>
-      <div class="space-y-4">
-        <UFormField
-          label="Modrinth Projects"
-          help="Comma-separated project slugs or slug:version entries to install as mods/plugins. A compatible server type is required."
-        >
-          <UInput
-            v-model="modrinthProjects"
-            :disabled="savingSettings"
-            placeholder="fabric-api, lithium, bluemap:5.3"
-            class="w-full font-mono"
-          />
-        </UFormField>
-        <UFormField
+    <div class="grid gap-6 xl:grid-cols-2 xl:items-start">
+      <div v-if="server?.config" class="space-y-6 min-w-0">
+        <ServerDetailModSettingList
+          v-model="modrinthProjects"
+          v-model:pending="projectsPending"
+          kind="projects"
+          title="Added mods"
+          description="Modrinth projects installed automatically on server start."
+          icon="i-heroicons-plus-circle-20-solid"
+          input-label="Modrinth project"
+          placeholder="fabric-api or bluemap:5.3"
+          empty-message="No automatic Modrinth projects added."
+          note="Use a project slug or ID, optionally followed by :version. A compatible server type is required."
+          :disabled="savingSettings"
+          :reset-key="settingsResetKey"
+        />
+        <ServerDetailModSettingList
           v-if="isCurseForge"
-          label="Excluded CurseForge mods"
-          help="Comma-separated CurseForge project slugs or IDs. Exclusions do not cover files bundled in overrides. Existing files may remain until the pack is force-synchronized; use the mod list below to disable installed modpack files."
-        >
-          <UInput
-            v-model="excludedMods"
-            :disabled="savingSettings"
-            :maxlength="8192"
-            placeholder="sodium, 123456"
-            class="w-full font-mono"
-          />
-        </UFormField>
+          v-model="excludedMods"
+          v-model:pending="exclusionsPending"
+          kind="exclusions"
+          title="Excluded mods"
+          description="CurseForge projects excluded from pack installation."
+          icon="i-heroicons-minus-circle-20-solid"
+          input-label="CurseForge exclusion"
+          placeholder="sodium or 123456"
+          empty-message="No CurseForge projects excluded."
+          note="Exclusions don't cover override files. Existing files may remain until the pack is force-synchronized; disable installed modpack files in the modpack list."
+          :disabled="savingSettings"
+          :reset-key="settingsResetKey"
+        />
         <UAlert
           v-if="settingsConflict"
           color="warning"
           variant="soft"
           description="These settings changed elsewhere while you were editing. Discard your changes and review the current values before saving."
         />
-        <div v-if="settingsDirty" class="flex flex-wrap gap-2">
-          <UButton
-            color="neutral"
-            variant="ghost"
-            :disabled="savingSettings"
-            @click="resetModSettings"
-          >
-            Discard
-          </UButton>
-          <UButton
-            :loading="savingSettings"
-            :disabled="settingsConflict"
-            @click="saveModSettings"
-          >
-            Save & Apply
-          </UButton>
-        </div>
+        <UCard v-if="settingsDirty || settingsPending">
+          <p class="mb-3 text-sm text-muted">
+            Saving recreates the container and restarts the server; world data
+            is kept.
+            <template v-if="settingsPending"
+              >Add, update or cancel the pending entry first.</template
+            >
+          </p>
+          <div class="flex flex-wrap gap-2">
+            <UButton
+              color="neutral"
+              variant="ghost"
+              :disabled="savingSettings"
+              @click="resetModSettings"
+            >
+              Discard
+            </UButton>
+            <UButton
+              :loading="savingSettings"
+              :disabled="settingsConflict || settingsPending || !settingsDirty"
+              @click="saveModSettings"
+            >
+              Save & Apply
+            </UButton>
+          </div>
+        </UCard>
       </div>
-    </UCard>
 
-    <!-- Unsupported server type -->
-    <UCard v-if="!supported">
-      <div class="text-sm text-muted py-10 text-center space-y-2">
-        <UIcon
-          name="i-heroicons-puzzle-piece"
-          class="size-8 mx-auto opacity-60"
-        />
-        <p class="font-medium text-highlighted">
-          {{
-            server?.config?.type === "FTBA"
-              ? "FTB modpacks manage their own mods"
-              : "This server type can't load mods or plugins"
-          }}
-        </p>
-        <p class="max-w-md mx-auto">
-          {{
-            server?.config?.type === "FTBA"
-              ? "The Feed The Beast installer owns the mods folder and re-syncs it on every start — manually added files would be removed again."
-              : "Vanilla servers have no plugin or mod loader. Use a Paper, Fabric, Forge, NeoForge or CurseForge modpack server to install plugins or mods."
-          }}
-        </p>
-      </div>
-    </UCard>
+      <div class="space-y-6 min-w-0">
+        <!-- Unsupported server type -->
+        <UCard v-if="!supported">
+          <div class="text-sm text-muted py-10 text-center space-y-2">
+            <UIcon
+              name="i-heroicons-puzzle-piece"
+              class="size-8 mx-auto opacity-60"
+            />
+            <p class="font-medium text-highlighted">
+              {{
+                server?.config?.type === "FTBA"
+                  ? "FTB modpacks manage their own mods"
+                  : "This server type can't load mods or plugins"
+              }}
+            </p>
+            <p class="max-w-md mx-auto">
+              {{
+                server?.config?.type === "FTBA"
+                  ? "The Feed The Beast installer owns the mods folder and re-syncs it on every start — manually added files would be removed again."
+                  : "Vanilla servers have no plugin or mod loader. Use a Paper, Fabric, Forge, NeoForge or CurseForge modpack server to install plugins or mods."
+              }}
+            </p>
+          </div>
+        </UCard>
 
-    <template v-else>
-      <!-- Jar manager -->
-      <UCard>
-        <template #header>
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 class="font-semibold">{{ kindLabel }}</h3>
-              <p class="text-sm text-muted">
-                Upload custom .jar files — they're loaded the next time the
-                server starts.
-              </p>
-            </div>
-            <div class="flex flex-wrap items-center gap-3">
-              <UButton
-                v-if="isCurseForge"
-                color="neutral"
-                variant="soft"
-                size="sm"
-                :loading="scanningClientMods"
-                @click="scanClientMods"
-              >
-                Check client-only mods
-              </UButton>
-              <UButton
-                v-if="clientOnlyNames.length"
-                color="warning"
-                variant="soft"
-                size="sm"
-                @click="selectedJars = clientOnlyNames"
-              >
-                Select {{ clientOnlyNames.length }} client-only
-              </UButton>
-              <UButton
-                v-if="canDisableSelection"
-                color="warning"
-                variant="soft"
-                size="sm"
-                @click="disableOpen = true"
-              >
-                Disable selected
-              </UButton>
-              <UButton
-                v-if="selectedJars.length"
-                icon="i-heroicons-trash-20-solid"
+        <template v-else>
+          <!-- Jar manager -->
+          <UCard>
+            <template #header>
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 class="font-semibold">
+                    {{
+                      isCurseForge
+                        ? "Modpack mods"
+                        : `Installed ${kindLabel.toLowerCase()}`
+                    }}
+                  </h3>
+                  <p class="text-sm text-muted">
+                    {{
+                      isCurseForge
+                        ? "Installed files tracked by the pack; other files are listed separately."
+                        : "Manage installed files and upload custom jars."
+                    }}
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-3">
+                  <UButton
+                    icon="i-heroicons-arrow-path-20-solid"
+                    color="neutral"
+                    variant="ghost"
+                    size="sm"
+                    :loading="refreshingModList"
+                    @click="refreshModList"
+                  >
+                    Refresh
+                  </UButton>
+                  <UButton
+                    v-if="isCurseForge"
+                    color="neutral"
+                    variant="soft"
+                    size="sm"
+                    :loading="scanningClientMods"
+                    @click="scanClientMods"
+                  >
+                    Check client-only mods
+                  </UButton>
+                  <UButton
+                    v-if="clientOnlyNames.length"
+                    color="warning"
+                    variant="soft"
+                    size="sm"
+                    @click="selectedJars = clientOnlyNames"
+                  >
+                    Select {{ clientOnlyNames.length }} client-only
+                  </UButton>
+                  <UButton
+                    v-if="canDisableSelection"
+                    color="warning"
+                    variant="soft"
+                    size="sm"
+                    @click="disableOpen = true"
+                  >
+                    Disable selected
+                  </UButton>
+                  <UButton
+                    v-if="selectedJars.length"
+                    icon="i-heroicons-trash-20-solid"
+                    color="error"
+                    variant="soft"
+                    size="sm"
+                    @click="batchDeleteOpen = true"
+                  >
+                    Delete {{ selectedJars.length }}
+                  </UButton>
+                  <UButton
+                    v-if="updatableJars.length"
+                    icon="i-heroicons-arrow-path-20-solid"
+                    color="warning"
+                    variant="soft"
+                    size="sm"
+                    :loading="updating"
+                    @click="runUpdate(updatableJars.map((u) => u.filename))"
+                  >
+                    Update all ({{ updatableJars.length }})
+                  </UButton>
+                  <UInput
+                    v-model="jarSearch"
+                    icon="i-heroicons-magnifying-glass-20-solid"
+                    placeholder="Search..."
+                    size="sm"
+                    class="w-40"
+                  />
+                  <UButton
+                    icon="i-heroicons-globe-alt-20-solid"
+                    variant="soft"
+                    size="sm"
+                    @click="modrinthOpen = true"
+                  >
+                    Browse Modrinth
+                  </UButton>
+                  <div class="flex items-center gap-2">
+                    <USwitch v-model="restartAfter" size="sm" />
+                    <span class="text-xs text-muted whitespace-nowrap">
+                      Restart after changes
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </template>
+            <div class="space-y-5">
+              <UAlert
+                v-if="isCurseForge && modpackError"
                 color="error"
                 variant="soft"
-                size="sm"
-                @click="batchDeleteOpen = true"
-              >
-                Delete {{ selectedJars.length }}
-              </UButton>
-              <UButton
-                v-if="updatableJars.length"
-                icon="i-heroicons-arrow-path-20-solid"
-                color="warning"
-                variant="soft"
-                size="sm"
-                :loading="updating"
-                @click="runUpdate(updatableJars.map((u) => u.filename))"
-              >
-                Update all ({{ updatableJars.length }})
-              </UButton>
-              <UInput
-                v-model="jarSearch"
-                icon="i-heroicons-magnifying-glass-20-solid"
-                placeholder="Search..."
-                size="sm"
-                class="w-40"
+                :description="`${modpackError} Showing all installed files without pack grouping.`"
               />
-              <UButton
-                icon="i-heroicons-globe-alt-20-solid"
+              <UAlert
+                v-else-if="isCurseForge && modpackMissing"
+                color="info"
                 variant="soft"
-                size="sm"
-                @click="modrinthOpen = true"
-              >
-                Browse Modrinth
-              </UButton>
-              <div class="flex items-center gap-2">
-                <USwitch v-model="restartAfter" size="sm" />
-                <span class="text-xs text-muted whitespace-nowrap">
-                  Restart after changes
-                </span>
-              </div>
-            </div>
-          </div>
-        </template>
-
-        <div class="space-y-5">
-          <UAlert
-            v-if="isCurseForge && clientMods"
-            color="info"
-            variant="soft"
-            :description="`Checked ${clientMods.length} installed modpack mods. Modrinth metadata can be incomplete or incorrect; review results before disabling. Unknown mods are not selected automatically.`"
-          />
-          <!-- Upload drop zone -->
-          <UFileUpload
-            v-model="uploadFiles"
-            accept=".jar,.zip"
-            multiple
-            variant="area"
-            layout="list"
-            position="outside"
-            :file-image="false"
-            file-icon="i-heroicons-puzzle-piece-20-solid"
-            icon="i-heroicons-arrow-up-tray-20-solid"
-            :label="`Drop ${kindLabel.toLowerCase()} here`"
-            description=".jar files or .zip bundles, max 100 MB"
-            :disabled="uploading"
-            class="min-h-32"
-          >
-            <template #files-bottom="{ files }">
-              <UButton
-                v-if="files?.length"
-                icon="i-heroicons-arrow-up-tray-20-solid"
-                :loading="uploading"
-                class="self-start"
-                @click="upload"
-              >
-                Upload {{ files.length }}
-                {{ files.length === 1 ? "file" : "files" }}
-              </UButton>
-            </template>
-          </UFileUpload>
-
-          <!-- Jar list -->
-          <div v-if="filteredJars.length">
-            <div
-              class="flex items-center gap-4 px-4 py-3 mb-2 text-xs font-medium text-muted uppercase tracking-wider border-b border-default"
-            >
-              <UCheckbox
-                :model-value="allJarsSelected"
-                :indeterminate="selectedJars.length > 0 && !allJarsSelected"
-                aria-label="Select all"
-                @update:model-value="toggleSelectAll"
+                description="The pack installation manifest is not available yet. Start the server and refresh; all installed files are shown below meanwhile."
               />
-              <div class="w-5" />
-              <div class="flex-1 min-w-0">Filename</div>
-              <div class="w-24 text-right">Size</div>
-              <div class="w-16 text-right">Actions</div>
-            </div>
-
-            <div class="flex flex-col gap-2">
-              <div
-                v-for="jar in filteredJars"
-                :key="`${jar.name}:${jar.disabled ? 'disabled' : 'enabled'}`"
-                class="flex items-center gap-4 rounded-lg ring-2 ring-transparent hover:ring-primary/50 cursor-pointer transition-all duration-150 px-4 py-2 bg-elevated/50"
-                @click="!jar.disabled && toggleJarSelection(jar.name)"
+              <p
+                v-else-if="isCurseForge && loadingModpack"
+                class="text-sm text-muted"
               >
-                <UCheckbox
-                  :disabled="jar.disabled"
-                  :model-value="selectedJars.includes(jar.name)"
-                  :aria-label="`Select ${jar.name}`"
-                  @update:model-value="toggleJarSelection(jar.name)"
-                  @click.stop
-                />
-                <UIcon
-                  name="i-heroicons-puzzle-piece-20-solid"
-                  class="size-5 text-muted shrink-0"
-                />
-                <div class="flex-1 min-w-0 flex items-center gap-2">
-                  <p class="text-sm font-medium font-mono truncate">
-                    {{ jar.name }}
-                  </p>
-                  <UBadge v-if="jar.disabled" color="warning" variant="soft">
-                    disabled
-                  </UBadge>
-                  <UBadge
-                    v-else-if="clientModFor(jar.name)?.clientOnly"
-                    color="warning"
-                    variant="soft"
+                Loading modpack file list…
+              </p>
+              <UAlert
+                v-if="jarsError"
+                color="error"
+                variant="soft"
+                :description="
+                  errorMessage(jarsError, 'Could not load installed files.')
+                "
+              />
+              <UAlert
+                v-if="isCurseForge && clientMods"
+                color="info"
+                variant="soft"
+                :description="`Checked ${clientMods.length} installed modpack mods. Modrinth metadata can be incomplete or incorrect; review results before disabling. Unknown mods are not selected automatically.`"
+              />
+              <DefineJarRows v-slot="{ items }">
+                <div class="flex flex-col gap-2">
+                  <div
+                    v-for="jar in items"
+                    :key="`${jar.name}:${jar.disabled ? 'disabled' : 'enabled'}`"
+                    class="flex items-center gap-2 rounded-lg ring-2 ring-transparent hover:ring-primary/50 cursor-pointer transition-all duration-150 px-3 py-2 bg-elevated/50"
+                    @click="!jar.disabled && toggleJarSelection(jar.name)"
                   >
-                    client-only (Modrinth)
-                  </UBadge>
-                  <UBadge
-                    v-else-if="clientModFor(jar.name)?.serverSide === 'unknown'"
-                    color="neutral"
-                    variant="soft"
-                  >
-                    side unknown
-                  </UBadge>
-                  <UBadge
-                    v-else-if="clientModFor(jar.name)"
-                    color="neutral"
-                    variant="soft"
-                  >
-                    modpack
-                  </UBadge>
-                  <UBadge
-                    v-if="!jar.disabled && updateFor(jar.name)"
-                    color="warning"
-                    variant="soft"
-                    size="sm"
-                    class="shrink-0"
-                  >
-                    Update: {{ updateFor(jar.name)!.latestVersion }}
-                  </UBadge>
-                  <UBadge
-                    v-else-if="
-                      !jar.disabled && projectInfoFor(jar.name)?.managed
-                    "
-                    color="neutral"
-                    variant="soft"
-                    size="sm"
-                    class="shrink-0"
-                  >
-                    auto-install
-                  </UBadge>
-                </div>
-                <div class="w-24 text-right text-sm text-muted">
-                  {{ formatSize(jar.size) }}
-                </div>
-                <div class="w-16 flex justify-end">
-                  <UButton
-                    v-if="jar.disabled"
-                    size="xs"
-                    variant="soft"
-                    :loading="changingClientMods"
-                    @click.stop="changeClientMods([jar.name], 'enable')"
-                  >
-                    Restore
-                  </UButton>
-                  <UDropdownMenu
-                    v-else
-                    :items="jarMenuItems(jar)"
-                    :ui="{ content: 'w-48' }"
-                  >
-                    <UButton
-                      icon="i-heroicons-ellipsis-vertical-20-solid"
-                      size="xs"
-                      variant="ghost"
-                      color="neutral"
-                      aria-label="Jar actions"
+                    <UCheckbox
+                      :disabled="jar.disabled"
+                      :model-value="selectedJars.includes(jar.name)"
+                      :aria-label="`Select ${jar.name}`"
+                      @update:model-value="toggleJarSelection(jar.name)"
                       @click.stop
                     />
-                  </UDropdownMenu>
+                    <UIcon
+                      name="i-heroicons-puzzle-piece-20-solid"
+                      class="size-5 text-muted shrink-0"
+                    />
+                    <div
+                      class="flex-1 min-w-0 flex flex-wrap items-center gap-2"
+                    >
+                      <p class="text-sm font-medium font-mono break-all">
+                        {{ jar.name }}
+                      </p>
+                      <UBadge
+                        v-if="jar.disabled"
+                        color="warning"
+                        variant="soft"
+                      >
+                        disabled
+                      </UBadge>
+                      <UBadge
+                        v-else-if="clientModFor(jar.name)?.clientOnly"
+                        color="warning"
+                        variant="soft"
+                      >
+                        client-only (Modrinth)
+                      </UBadge>
+                      <UBadge
+                        v-else-if="
+                          clientModFor(jar.name)?.serverSide === 'unknown'
+                        "
+                        color="neutral"
+                        variant="soft"
+                      >
+                        side unknown
+                      </UBadge>
+                      <UBadge
+                        v-else-if="clientModFor(jar.name)"
+                        color="neutral"
+                        variant="soft"
+                      >
+                        modpack
+                      </UBadge>
+                      <UBadge
+                        v-if="!jar.disabled && updateFor(jar.name)"
+                        color="warning"
+                        variant="soft"
+                        size="sm"
+                        class="shrink-0"
+                      >
+                        Update: {{ updateFor(jar.name)!.latestVersion }}
+                      </UBadge>
+                      <UBadge
+                        v-else-if="
+                          !jar.disabled && projectInfoFor(jar.name)?.managed
+                        "
+                        color="neutral"
+                        variant="soft"
+                        size="sm"
+                        class="shrink-0"
+                      >
+                        auto-install
+                      </UBadge>
+                    </div>
+                    <div
+                      class="hidden sm:block shrink-0 text-right text-xs text-muted"
+                    >
+                      {{ formatSize(jar.size) }}
+                    </div>
+                    <div class="shrink-0 flex justify-end">
+                      <UButton
+                        v-if="jar.disabled"
+                        size="xs"
+                        variant="soft"
+                        :loading="changingClientMods"
+                        @click.stop="changeClientMods([jar.name], 'enable')"
+                      >
+                        Restore
+                      </UButton>
+                      <UDropdownMenu
+                        v-else
+                        :items="jarMenuItems(jar)"
+                        :ui="{ content: 'w-48' }"
+                      >
+                        <UButton
+                          icon="i-heroicons-ellipsis-vertical-20-solid"
+                          size="xs"
+                          variant="ghost"
+                          color="neutral"
+                          aria-label="Jar actions"
+                          @click.stop
+                        />
+                      </UDropdownMenu>
+                    </div>
+                  </div>
                 </div>
+              </DefineJarRows>
+
+              <div v-if="filteredJars.length" class="space-y-4">
+                <div
+                  class="flex items-center gap-2 border-b border-default pb-2"
+                >
+                  <UCheckbox
+                    :model-value="allJarsSelected"
+                    :indeterminate="selectedJars.length > 0 && !allJarsSelected"
+                    aria-label="Select all visible files"
+                    @update:model-value="toggleSelectAll"
+                  />
+                  <span class="text-xs text-muted"
+                    >Select all visible files</span
+                  >
+                </div>
+                <template v-if="modpackNames">
+                  <div>
+                    <h4 class="mb-2 text-sm font-semibold">
+                      Installed modpack mods ({{ packJars.length }})
+                    </h4>
+                    <div
+                      v-if="packJars.length"
+                      class="max-h-96 overflow-y-auto"
+                    >
+                      <ReuseJarRows :items="packJars" />
+                    </div>
+                    <p v-else class="text-sm text-muted">
+                      No installed modpack files match.
+                    </p>
+                  </div>
+                  <div v-if="otherJars.length">
+                    <h4 class="mb-2 text-sm font-semibold">
+                      Other installed files ({{ otherJars.length }})
+                    </h4>
+                    <div class="max-h-96 overflow-y-auto">
+                      <ReuseJarRows :items="otherJars" />
+                    </div>
+                  </div>
+                </template>
+                <template v-else>
+                  <h4 v-if="isCurseForge" class="text-sm font-semibold">
+                    All installed files
+                  </h4>
+                  <div class="max-h-96 overflow-y-auto">
+                    <ReuseJarRows :items="filteredJars" />
+                  </div>
+                </template>
               </div>
+
+              <div
+                v-else-if="jarsStatus !== 'pending' && !jarsError"
+                class="text-sm text-muted py-8 text-center"
+              >
+                {{
+                  jarSearch
+                    ? "No matches."
+                    : `No ${kindLabel.toLowerCase()} installed yet.`
+                }}
+              </div>
+
+              <UFileUpload
+                v-model="uploadFiles"
+                accept=".jar,.zip"
+                multiple
+                variant="area"
+                layout="list"
+                position="outside"
+                :file-image="false"
+                file-icon="i-heroicons-puzzle-piece-20-solid"
+                icon="i-heroicons-arrow-up-tray-20-solid"
+                :label="`Drop ${kindLabel.toLowerCase()} here`"
+                description=".jar files or .zip bundles, max 100 MB"
+                :disabled="uploading"
+                class="min-h-24"
+              >
+                <template #files-bottom="{ files }">
+                  <UButton
+                    v-if="files?.length"
+                    icon="i-heroicons-arrow-up-tray-20-solid"
+                    :loading="uploading"
+                    class="self-start"
+                    @click="upload"
+                  >
+                    Upload {{ files.length }}
+                    {{ files.length === 1 ? "file" : "files" }}
+                  </UButton>
+                </template>
+              </UFileUpload>
+
+              <!-- Integration jars hint -->
+              <UAlert
+                icon="i-heroicons-information-circle"
+                color="info"
+                variant="soft"
+                :description="integrationHint"
+              />
             </div>
-          </div>
-
-          <div
-            v-else-if="jarsStatus !== 'pending'"
-            class="text-sm text-muted py-8 text-center"
-          >
-            {{
-              jarSearch
-                ? "No matches."
-                : `No ${kindLabel.toLowerCase()} installed yet.`
-            }}
-          </div>
-
-          <!-- Integration jars hint -->
-          <UAlert
-            icon="i-heroicons-information-circle"
-            color="info"
-            variant="soft"
-            :description="integrationHint"
-          />
-        </div>
-      </UCard>
-    </template>
+          </UCard>
+        </template>
+      </div>
+    </div>
 
     <UModal
       v-model:open="disableOpen"
@@ -473,6 +565,12 @@ const excludedMods = ref("");
 const originalProjects = ref("");
 const originalExclusions = ref("");
 const savingSettings = ref(false);
+const projectsPending = ref(false);
+const exclusionsPending = ref(false);
+const settingsResetKey = ref(0);
+const settingsPending = computed(
+  () => projectsPending.value || (isCurseForge.value && exclusionsPending.value)
+);
 const projectsDirty = computed(
   () => modrinthProjects.value !== originalProjects.value
 );
@@ -497,6 +595,9 @@ function resetModSettings() {
   excludedMods.value = settings.exclusions;
   originalProjects.value = modrinthProjects.value;
   originalExclusions.value = excludedMods.value;
+  settingsResetKey.value++;
+  projectsPending.value = false;
+  exclusionsPending.value = false;
 }
 watch(
   [
@@ -522,7 +623,7 @@ watch(
   }
 );
 function confirmLeaveModSettings() {
-  if (!settingsDirty.value) return true;
+  if (!settingsDirty.value && !settingsPending.value) return true;
   return confirm("You have unsaved mod installation settings. Leave anyway?");
 }
 onBeforeRouteLeave(confirmLeaveModSettings);
@@ -531,7 +632,13 @@ onBeforeRouteUpdate((to, from) =>
 );
 async function saveModSettings() {
   const config = server.value?.config;
-  if (!config || !settingsDirty.value || settingsConflict.value) return;
+  if (
+    !config ||
+    !settingsDirty.value ||
+    settingsConflict.value ||
+    settingsPending.value
+  )
+    return;
   savingSettings.value = true;
   try {
     await $fetch(`/api/server/${id.value}`, {
@@ -578,6 +685,7 @@ const {
   data: jars,
   refresh: refreshJars,
   status: jarsStatus,
+  error: jarsError,
 } = useFetch<JarInfo[]>(() => `/api/server/${id.value}/jars`, {
   default: () => [],
   retry: false,
@@ -591,6 +699,63 @@ const filteredJars = computed(() =>
     jar.name.toLowerCase().includes(jarSearch.value.toLowerCase())
   )
 );
+const [DefineJarRows, ReuseJarRows] = createReusableTemplate<{
+  items: JarInfo[];
+}>();
+const modpackNames = ref<Set<string> | null>(null);
+const modpackMissing = ref(false);
+const modpackError = ref("");
+const loadingModpack = ref(false);
+const refreshingModList = ref(false);
+const packJars = computed(() =>
+  filteredJars.value.filter((jar) => modpackNames.value?.has(jar.name))
+);
+const otherJars = computed(() =>
+  filteredJars.value.filter((jar) => !modpackNames.value?.has(jar.name))
+);
+let modpackRequest = 0;
+async function loadModpackFiles() {
+  const request = ++modpackRequest;
+  const serverId = id.value;
+  modpackNames.value = null;
+  modpackMissing.value = false;
+  modpackError.value = "";
+  if (!isCurseForge.value) {
+    loadingModpack.value = false;
+    return;
+  }
+  loadingModpack.value = true;
+  try {
+    const result = await $fetch<{ files: string[] | null }>(
+      `/api/server/${serverId}/modpack-files`
+    );
+    if (request !== modpackRequest) return;
+    modpackMissing.value = result.files === null;
+    modpackNames.value = result.files === null ? null : new Set(result.files);
+  } catch (error) {
+    if (request === modpackRequest)
+      modpackError.value = errorMessage(
+        error,
+        "Could not load the modpack file list."
+      );
+  } finally {
+    if (request === modpackRequest) loadingModpack.value = false;
+  }
+}
+watch([id, isCurseForge], loadModpackFiles, { immediate: true });
+onUnmounted(() => {
+  modpackRequest++;
+});
+async function refreshModList() {
+  refreshingModList.value = true;
+  clientMods.value = null;
+  selectedJars.value = [];
+  try {
+    await Promise.all([refreshJars(), loadModpackFiles(), refreshUpdates()]);
+  } finally {
+    refreshingModList.value = false;
+  }
+}
 // --- Selection -------------------------------------------------------------------
 
 const selectedJars = ref<string[]>([]);

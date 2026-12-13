@@ -1,5 +1,5 @@
 import * as v from "valibot";
-import { curseForgeModNames } from "../../../../utils/minecraft/clientMods";
+import { readCurseForgeModNames } from "../../../../utils/minecraft/clientMods";
 
 const nameSchema = v.pipe(
   v.string(),
@@ -36,26 +36,12 @@ export default defineEventHandler(async (event) => {
         "Only CurseForge modpacks with a data volume are supported",
     });
   if (action === "disable") {
-    const manifest = await readDataFile(
-      id,
-      ".curseforge-manifest.json",
-      10 * 1024 * 1024
-    );
-    if (!manifest)
+    const packNames = await readCurseForgeModNames(id);
+    if (!packNames)
       throw createError({
         statusCode: 409,
         statusMessage: "CurseForge installation manifest not found",
       });
-    let packNames: Set<string>;
-    try {
-      packNames = curseForgeModNames(manifest);
-    } catch (error) {
-      console.error("[mcsm] Invalid CurseForge manifest:", error);
-      throw createError({
-        statusCode: 500,
-        statusMessage: "Could not read CurseForge installation manifest",
-      });
-    }
     if (names.some((name) => !packNames.has(name)))
       throw createError({
         statusCode: 400,
