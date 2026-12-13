@@ -303,7 +303,6 @@ export async function deleteJar(
   name: string
 ): Promise<void> {
   const { docker, getServer } = useDocker();
-  const config = useRuntimeConfig();
 
   const server = await getServer(id);
   if (!server.volume) {
@@ -313,9 +312,8 @@ export async function deleteJar(
     });
   }
 
-  const image = config.docker?.image || "itzg/minecraft-server";
   const helper = await docker.createContainer({
-    Image: image,
+    Image: await volumeToolsImage(),
     Entrypoint: ["/bin/rm"],
     Cmd: ["-f", `/data/${dir}/${name}`],
     HostConfig: {

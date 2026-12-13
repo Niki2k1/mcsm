@@ -84,6 +84,7 @@
     />
 
     <UFormField
+      v-if="features.java"
       name="JAVA_VERSION"
       label="Java version"
       help="Old Minecraft versions and modpacks need old Java: ≤1.16 → Java 8, 1.17–1.20.4 → Java 17, newer → latest."
@@ -103,8 +104,10 @@ import {
   serverTypeSupportsVoiceChat,
   VOICE_CHAT_DEFAULT_PORT,
 } from "#shared/utils/voiceChat";
+import { runtimeFeatures } from "#shared/utils/serverRuntimes";
 
 const form = useCreateForm();
+const features = computed(() => runtimeFeatures(form.value.type));
 const name = useNullableFormField("name");
 const domain = useNullableFormField("domain");
 const memory = useNullableFormField("memory");

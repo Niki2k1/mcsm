@@ -12,7 +12,16 @@
 
   <div v-else class="space-y-6 pb-24">
     <!-- Custom variables (editable) -->
-    <UCard>
+    <UCard v-if="!features.customEnv">
+      <template #header>
+        <h3 class="font-semibold">Custom variables</h3>
+      </template>
+      <p class="text-sm text-muted">
+        This server type reads no environment variables of its own. Set
+        server.properties keys under Configuration → Advanced instead.
+      </p>
+    </UCard>
+    <UCard v-else>
       <template #header>
         <div>
           <h3 class="font-semibold">Custom variables</h3>
@@ -133,7 +142,11 @@
             />
           </UTooltip>
           <UButton
-            v-else-if="envVar.source === 'image' && !envVar.sensitive"
+            v-else-if="
+              features.customEnv &&
+              envVar.source === 'image' &&
+              !envVar.sensitive
+            "
             size="xs"
             variant="ghost"
             color="neutral"
@@ -226,7 +239,10 @@
 </template>
 
 <script setup lang="ts">
+import { runtimeFeatures } from "#shared/utils/serverRuntimes";
+
 const { id, server, refresh: refreshServer } = useServerDetail();
+const features = computed(() => runtimeFeatures(server.value?.config?.type));
 const toast = useToast();
 
 // --- Container env (read-only listing) ----------------------------------------

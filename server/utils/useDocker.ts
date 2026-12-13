@@ -144,6 +144,8 @@ export type ProvisionOptions = {
   restartPolicy?: string;
   /** Publish this UDP port 1:1 and write it into the voice chat config. */
   voiceChat?: VoiceChatSpec;
+  /** Seconds `docker stop` waits before killing; Docker's default is 10. */
+  stopTimeout?: number;
 };
 
 export type VoiceChatSpec = {
@@ -324,6 +326,7 @@ export const useDocker = (event?: H3Event, hostId = "default") => {
       Image: options.image,
       Env: Object.entries(options.env).map(([key, value]) => `${key}=${value}`),
       Labels: options.labels,
+      StopTimeout: options.stopTimeout,
       ExposedPorts: {
         [`${port}/tcp`]: {},
         ...(voice ? { [`${voice.port}/udp`]: {} } : {}),
@@ -411,7 +414,7 @@ export const useDocker = (event?: H3Event, hostId = "default") => {
     const info = await container.inspect();
 
     try {
-      await container.stop({ t: 10 });
+      await container.stop();
     } catch {
       // Already stopped — ignore.
     }
@@ -433,10 +436,14 @@ export const useDocker = (event?: H3Event, hostId = "default") => {
     }
   }
 
-  /** Stop a running container (no-op if already stopped). */
+  /**
+   * Stop a running container (no-op if already stopped). Without an explicit
+   * `t`, stop/restart wait for the container's own StopTimeout, which is set
+   * per runtime when it is provisioned.
+   */
   async function stopServer(id: string) {
     try {
-      await docker.getContainer(id).stop({ t: 10 });
+      await docker.getContainer(id).stop();
     } catch (error) {
       // 304 = already stopped.
       if ((error as { statusCode?: number }).statusCode !== 304) throw error;
@@ -445,7 +452,7 @@ export const useDocker = (event?: H3Event, hostId = "default") => {
 
   /** Restart a container (starts it if it was stopped). */
   async function restartServer(id: string) {
-    await docker.getContainer(id).restart({ t: 10 });
+    await docker.getContainer(id).restart();
   }
 
   return {

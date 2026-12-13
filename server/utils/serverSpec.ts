@@ -9,6 +9,12 @@ import {
   voiceChatConfigPath,
   VoicePortConflictError,
 } from "#shared/utils/voiceChat";
+import {
+  CALCITE_IMAGE,
+  runtimeFeatures,
+  serverRuntime,
+} from "#shared/utils/serverRuntimes";
+import { dashUuid, offlineUuid } from "./minecraft/player-lists";
 
 export const MC_PORT = 25565;
 
@@ -30,8 +36,130 @@ export function sanitize(value: string) {
 }
 
 /**
+ * The settings docker/calcite/entrypoint.sh applies. The itzg-only variables
+ * (TYPE, MEMORY, autopause, Modrinth, …) are dropped so the container's env
+ * shows what actually takes effect.
+ */
+export const CALCITE_ENV_KEYS = [
+  "EULA",
+  "MOTD",
+  "DIFFICULTY",
+  "MAX_PLAYERS",
+  "ONLINE_MODE",
+  "ALLOW_FLIGHT",
+  "ENABLE_RCON",
+  "RCON_PORT",
+  "RCON_PASSWORD",
+  "HARDCORE",
+  "LEVEL",
+  "MODE",
+  "PVP",
+  "SEED",
+  "LEVEL_TYPE",
+  "SPAWN_PROTECTION",
+  "ENABLE_COMMAND_BLOCK",
+  "VIEW_DISTANCE",
+  "SIMULATION_DISTANCE",
+  "PLAYER_IDLE_TIMEOUT",
+  "ENABLE_WHITELIST",
+  "ENFORCE_WHITELIST",
+  "RESOURCE_PACK",
+  "RESOURCE_PACK_SHA1",
+  "RESOURCE_PACK_ENFORCE",
+  "HIDE_ONLINE_PLAYERS",
+  "SPAWN_ANIMALS",
+  "SPAWN_MONSTERS",
+  "SPAWN_NPCS",
+  "ALLOW_NETHER",
+  "GENERATE_STRUCTURES",
+  "CUSTOM_SERVER_PROPERTIES",
+  "ICON",
+  "TZ",
+  "MCSM_OPS_JSON",
+  "MCSM_WHITELIST_JSON",
+] as const;
+
+/** Passed through as-is: not single server.properties values. */
+const RAW_CALCITE_KEYS = new Set([
+  "EULA",
+  "CUSTOM_SERVER_PROPERTIES",
+  "ICON",
+  "TZ",
+  "MCSM_OPS_JSON",
+  "MCSM_WHITELIST_JSON",
+]);
+
+/**
+ * Escape a value for a .properties line, the way Java writes them: a
+ * two-line MOTD holds a real newline, which would otherwise end the line.
+ */
+export function escapeProperty(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/\r?\n/g, "\\n");
+}
+
+/**
+ * Narrow the shared env to Calcite's entrypoint. Ops and whitelist are seeded
+ * as finished JSON files: unlike itzg, the entrypoint can't look names up, and
+ * the wizard already resolved the UUIDs.
+ */
+function calciteEnv(
+  data: ServerConfig,
+  env: Record<string, string>,
+  newWorld: boolean
+): Record<string, string> {
+  // The itzg env omits switched-off settings and relies on the image's
+  // defaults; the entrypoint leaves unset keys alone, so turning one off has
+  // to be sent explicitly or the old value would stick in server.properties.
+  const explicit: Record<string, string> = {
+    HARDCORE: String(data.HARDCORE ?? false),
+    ENABLE_COMMAND_BLOCK: String(data.ENABLE_COMMAND_BLOCK ?? false),
+    HIDE_ONLINE_PLAYERS: String(data.HIDE_ONLINE_PLAYERS ?? false),
+    RESOURCE_PACK: data.RESOURCE_PACK ?? "",
+    RESOURCE_PACK_SHA1: data.RESOURCE_PACK_SHA1 ?? "",
+    RESOURCE_PACK_ENFORCE: String(data.RESOURCE_PACK_ENFORCE ?? false),
+    LEVEL: data.LEVEL || "world",
+    LEVEL_TYPE: data.LEVEL_TYPE ?? "minecraft:normal",
+    PLAYER_IDLE_TIMEOUT: String(data.PLAYER_IDLE_TIMEOUT ?? 0),
+  };
+  const result: Record<string, string> = {};
+  for (const key of CALCITE_ENV_KEYS) {
+    const value = env[key] ?? explicit[key];
+    if (value === undefined) continue;
+    result[key] = RAW_CALCITE_KEYS.has(key) ? value : escapeProperty(value);
+  }
+  if (!newWorld) return result;
+
+  // An offline-mode server keys players by the UUID it derives from the name.
+  const uuid = (entry: { name: string; uuid: string }) =>
+    data.ONLINE_MODE ? dashUuid(entry.uuid) : offlineUuid(entry.name);
+  if (data.operators.length > 0) {
+    result.MCSM_OPS_JSON = JSON.stringify(
+      data.operators.map((entry) => ({
+        uuid: uuid(entry),
+        name: entry.name,
+        level: 4,
+        bypassesPlayerLimit: false,
+      }))
+    );
+  }
+  if (data.whitelist.length > 0) {
+    result.MCSM_WHITELIST_JSON = JSON.stringify(
+      data.whitelist.map((entry) => ({ uuid: uuid(entry), name: entry.name }))
+    );
+  }
+  // Same rule as itzg: seed entries switch the whitelist on and enforce it.
+  const whitelistOn =
+    data.whitelist.length > 0 || data.ENABLE_WHITELIST === true;
+  if (whitelistOn || data.ENABLE_WHITELIST === false) {
+    result.ENABLE_WHITELIST = String(whitelistOn);
+    result.ENFORCE_WHITELIST = String(whitelistOn);
+  }
+  return result;
+}
+
+/**
  * Translate a wizard config into the concrete container spec: env vars for the
- * itzg image, the Infrarust routing labels, plus the full config stashed as a
+ * server's runtime image (itzg, or MCSM's Calcite image), the Infrarust routing labels, plus the full config stashed as a
  * JSON label so it can be read back for editing (Docker is the source of
  * truth — no database).
  *
@@ -206,21 +334,33 @@ export async function buildServerSpec(
     "infrarust.proxy_mode": "passthrough",
   };
 
-  // Older Minecraft/modpacks need older Java — the itzg image variant tag
-  // selects the JVM. The base image (and registry) stays configurable.
-  const baseImage = config.docker?.image || "itzg/minecraft-server";
-  const image =
-    data.JAVA_VERSION && data.JAVA_VERSION !== "latest"
-      ? `${baseImage.split(":")[0]}:${data.JAVA_VERSION}`
-      : baseImage;
+  const runtime = serverRuntime(data.type);
+  const features = runtimeFeatures(data.type);
+
+  let image: string;
+  if (runtime === "calcite") {
+    image = config.docker?.calciteImage || CALCITE_IMAGE;
+  } else {
+    // Older Minecraft/modpacks need older Java — the itzg image variant tag
+    // selects the JVM. The base image (and registry) stays configurable.
+    const baseImage = config.docker?.image || "itzg/minecraft-server";
+    image =
+      data.JAVA_VERSION && data.JAVA_VERSION !== "latest"
+        ? `${baseImage.split(":")[0]}:${data.JAVA_VERSION}`
+        : baseImage;
+  }
 
   return {
     name: `mc-${subdomain}`,
     volume: `mc-${subdomain}`,
     domain,
-    env,
+    env:
+      runtime === "calcite"
+        ? calciteEnv(data, env, options.newWorld ?? false)
+        : env,
     labels,
     image,
+    stopTimeout: features.stopTimeout,
     memoryBytes: memory.limitBytes,
     hostPort,
     port: MC_PORT,
@@ -229,7 +369,10 @@ export async function buildServerSpec(
       : undefined,
     // Auto-stop exits the container on purpose — "unless-stopped" would
     // immediately start it again and defeat the feature.
-    restartPolicy: data.IDLE_BEHAVIOR === "stop" ? "no" : "unless-stopped",
+    restartPolicy:
+      features.idleBehavior && data.IDLE_BEHAVIOR === "stop"
+        ? "no"
+        : "unless-stopped",
   };
 }
 
@@ -308,6 +451,7 @@ export async function recreateServer(
     port: spec.port,
     hostPort: spec.hostPort,
     voiceChat: spec.voiceChat,
+    stopTimeout: spec.stopTimeout,
     volume,
     volumeSource: volumeSource ?? existing.volumeSource ?? undefined,
     restartPolicy: spec.restartPolicy,

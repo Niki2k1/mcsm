@@ -153,6 +153,9 @@ export default defineNuxtConfig({
     docker: {
       // Image used for every Minecraft server container.
       image: "itzg/minecraft-server", // NUXT_DOCKER_IMAGE
+      // Image for Calcite servers. Empty = the build MCSM pins
+      // (CALCITE_IMAGE in shared/utils/serverRuntimes.ts).
+      calciteImage: "", // NUXT_DOCKER_CALCITE_IMAGE
       // Shared Docker network that Infrarust is attached to, so it can resolve
       // and reach the created containers.
       network: "infrarust", // NUXT_DOCKER_NETWORK

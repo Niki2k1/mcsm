@@ -18,7 +18,9 @@
           {{
             server?.config?.type === "FTBA"
               ? "The Feed The Beast installer owns the mods folder and re-syncs it on every start — manually added files would be removed again."
-              : "Vanilla servers have no plugin or mod loader. Use a Paper, Fabric, Forge, NeoForge or CurseForge modpack server to install plugins or mods."
+              : server?.config?.type === "CALCITE"
+                ? "Calcite loads its own Calx and WASM plugins, not Bukkit plugins or mods, and MCSM cannot manage those yet."
+                : "Vanilla servers have no plugin or mod loader. Use a Paper, Fabric, Forge, NeoForge or CurseForge modpack server to install plugins or mods."
           }}
         </p>
       </div>

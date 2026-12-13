@@ -188,7 +188,7 @@
         </div>
 
         <div
-          v-if="server.config"
+          v-if="server.config && serverRuntime(server.config.type) === 'itzg'"
           class="flex flex-wrap items-center justify-between gap-4 py-4 first:pt-0 last:pb-0"
         >
           <div class="min-w-0">
@@ -505,6 +505,7 @@ import {
   serverTypeSupportsVoiceChat,
   VOICE_CHAT_DEFAULT_PORT,
 } from "#shared/utils/voiceChat";
+import { serverRuntime } from "#shared/utils/serverRuntimes";
 
 const { id, server, can, refresh: refreshServer } = useServerDetail();
 const toast = useToast();

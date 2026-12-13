@@ -224,6 +224,7 @@ built server — see [Nuxt runtime config](https://nuxt.com/docs/guide/going-fur
 | `NUXT_DOCKER_HOSTS_DEFAULT_SOCKET_PATH` | ✅     | Path to the Docker socket MCSM provisions on. Defaults to `/var/run/docker.sock`. |
 | `NUXT_DOCKER_NETWORK`                 | ✅       | Shared Docker network Infrarust and the MC containers join. Default `infrarust`. |
 | `NUXT_DOCKER_IMAGE`                   | –        | Server image. Default `itzg/minecraft-server`. |
+| `NUXT_DOCKER_CALCITE_IMAGE`           | –        | Image for Calcite servers. Default: the build MCSM pins. |
 | `NUXT_DOCKER_DATA_ROOT`               | –        | Absolute host path for worlds (`servers/<name>`) and backups (`backups/`) as plain directories instead of named volumes. Recommended on Unraid. Doesn't migrate existing data. |
 | `NUXT_RCON_PASSWORD`                  | –        | RCON password set on every server for the console. Default `minecraft`. Change it. |
 | `NUXT_RCON_PORT`                      | –        | RCON port inside the container. Default `25575` (never published). |

@@ -138,6 +138,7 @@
         />
 
         <UFormField
+          v-if="features.java"
           label="Java version"
           name="JAVA_VERSION"
           help="Old Minecraft versions and modpacks need old Java: ≤1.16 → Java 8, 1.17–1.20.4 → Java 17, newer → latest. Applied on the next save (container recreation)."
@@ -273,9 +274,10 @@
           </UFormField>
         </div>
 
-        <USeparator />
+        <USeparator v-if="features.idleBehavior" />
 
         <UFormField
+          v-if="features.idleBehavior"
           label="When nobody is online"
           name="IDLE_BEHAVIOR"
           help="Pausing freezes the Java process (near-zero CPU, instant wake on connect). Stopping exits the container — start it again from MCSM."
@@ -289,7 +291,7 @@
         </UFormField>
 
         <UFormField
-          v-if="form.IDLE_BEHAVIOR !== 'none'"
+          v-if="features.idleBehavior && form.IDLE_BEHAVIOR !== 'none'"
           label="Idle timeout (seconds)"
           name="IDLE_TIMEOUT"
           :help="`${form.IDLE_BEHAVIOR === 'pause' ? 'Pause' : 'Stop'} after this many seconds without players.`"
@@ -302,9 +304,10 @@
           />
         </UFormField>
 
-        <USeparator />
+        <USeparator v-if="features.java" />
 
         <ServerDetailToggleRow
+          v-if="features.java"
           v-model="form.USE_AIKAR_FLAGS"
           label="Aikar's JVM Flags"
           description="Battle-tested garbage-collector tuning for Minecraft servers. Recommended for 4GB+ servers."
@@ -464,6 +467,7 @@
 
       <div class="space-y-4">
         <UFormField
+          v-if="runtime === 'itzg'"
           label="Modrinth Projects"
           name="MODRINTH_PROJECTS"
           help="Comma-separated Modrinth project slugs to install as mods/plugins (requires a modded server type)."
@@ -547,6 +551,7 @@
 <script setup lang="ts">
 import { levelTypeOptions } from "~/utils/world-generation";
 import MotdEditor from "~/components/server/motd/MotdEditor.vue";
+import { runtimeFeatures, serverRuntime } from "#shared/utils/serverRuntimes";
 
 const { id, server, ping, refresh: refreshServer } = useServerDetail();
 const toast = useToast();
@@ -555,6 +560,8 @@ const toast = useToast();
 
 const form = ref<CreateForm | null>(null);
 const original = ref("");
+const runtime = computed(() => serverRuntime(form.value?.type));
+const features = computed(() => runtimeFeatures(form.value?.type));
 
 function resetForm() {
   const config = server.value?.config;
