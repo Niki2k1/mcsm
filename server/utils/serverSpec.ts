@@ -101,6 +101,8 @@ export async function buildServerSpec(
   const cfApiKey = secrets.CURSEFORGE_API_KEY || data.CF_API_KEY;
   if (cfApiKey) env.CF_API_KEY = cfApiKey;
   if (data.CF_FILE_ID) env.CF_FILE_ID = data.CF_FILE_ID;
+  if (data.type === "AUTO_CURSEFORGE" && data.CF_EXCLUDE_MODS)
+    env.CF_EXCLUDE_MODS = data.CF_EXCLUDE_MODS;
   if (options.newWorld) {
     // Names, not UUIDs: given a bare UUID itzg writes the entry with an empty
     // name, which the Players tab couldn't display. SKIP guards against a

@@ -71,6 +71,12 @@
         <ReviewRow v-if="form.CF_FILE_ID" label="CurseForge File ID">
           {{ form.CF_FILE_ID }}
         </ReviewRow>
+        <ReviewRow
+          v-if="form.type === 'AUTO_CURSEFORGE' && form.CF_EXCLUDE_MODS"
+          label="Excluded CurseForge mods"
+        >
+          {{ form.CF_EXCLUDE_MODS }}
+        </ReviewRow>
       </dl>
     </UCard>
 

@@ -7,6 +7,65 @@ import {
   modrinthLoader,
 } from "./modrinth-api";
 
+export function selectedJavaVersion(java: ServerConfig["JAVA_VERSION"]) {
+  return java === "java8-multiarch"
+    ? 8
+    : java === "java11"
+      ? 11
+      : java === "java21"
+        ? 21
+        : 17;
+}
+
+const javaCompatibilityCache = new Map<string, boolean>();
+
+/** Return the newest verified builds for one loader and Minecraft version. */
+export async function listBluemapVersions(
+  loader: string,
+  gameVersion: string,
+  javaVersion: number,
+  pinned?: string
+) {
+  const versions = await findCompatibleVersions("bluemap", loader, gameVersion);
+  const compatible: typeof versions = [];
+  let examined = 0;
+  async function supportsJava(version: (typeof versions)[number]) {
+    if (!/^[\w.+-]+$/.test(version.version_number)) return false;
+    const key = `${version.id}:${javaVersion}`;
+    const cached = javaCompatibilityCache.get(key);
+    if (cached !== undefined) return cached;
+    const jar = await downloadVersionJar(version);
+    const supported = await jarSupportsJava(jar.data, javaVersion);
+    if (javaCompatibilityCache.size >= 1000) javaCompatibilityCache.clear();
+    javaCompatibilityCache.set(key, supported);
+    return supported;
+  }
+  while (examined < versions.length && compatible.length < 20) {
+    const batch = versions.slice(examined, examined + 4);
+    const checked = await Promise.all(batch.map(supportsJava));
+    compatible.push(...batch.filter((_, index) => checked[index]));
+    examined += batch.length;
+  }
+  const displayed = compatible.slice(0, 20);
+  const current = versions.find(
+    (version) => version.version_number === pinned || version.id === pinned
+  );
+  if (
+    current &&
+    !displayed.some((version) => version.id === current.id) &&
+    (await supportsJava(current))
+  )
+    displayed.push(current);
+  return {
+    versions: displayed.map((version) => ({
+      id: version.id,
+      version: version.version_number,
+      gameVersions: version.game_versions ?? [gameVersion],
+    })),
+    truncated: examined < versions.length || compatible.length > 20,
+  };
+}
+
 /** Pin automatically managed BlueMap to a build the chosen JVM can load. */
 export async function resolveBluemapVersion(data: ServerConfig) {
   const projects = parseModrinthProjects(data.MODRINTH_PROJECTS);
@@ -39,8 +98,13 @@ export async function resolveBluemapVersion(data: ServerConfig) {
     });
   }
 
-  const loader = modrinthLoader(data.type);
-  const gameVersion = data.VERSION?.label;
+  const loader =
+    modrinthLoader(data.type) ??
+    (data.type === "AUTO_CURSEFORGE" ? data.BLUEMAP_LOADER : null);
+  const gameVersion =
+    data.type === "AUTO_CURSEFORGE"
+      ? data.BLUEMAP_GAME_VERSION
+      : data.VERSION?.label;
   if (!loader || !gameVersion) {
     if (requested) return data;
     throw createError({
@@ -49,14 +113,7 @@ export async function resolveBluemapVersion(data: ServerConfig) {
         "Select a Minecraft version and supported loader, or specify an exact BlueMap version in Modrinth Projects",
     });
   }
-  const javaVersion =
-    data.JAVA_VERSION === "java8-multiarch"
-      ? 8
-      : data.JAVA_VERSION === "java11"
-        ? 11
-        : data.JAVA_VERSION === "java21"
-          ? 21
-          : 17;
+  const javaVersion = selectedJavaVersion(data.JAVA_VERSION);
   const versions = await findCompatibleVersions("bluemap", loader, gameVersion);
   const candidates = requested
     ? versions.filter(

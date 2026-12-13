@@ -30,7 +30,7 @@ const MAX_RATIO = 200; // uncompressed:compressed
 /** Thrown for malformed or unsafe uploads; surfaced to the client as a 400. */
 export class JarUploadError extends Error {}
 
-export type JarInfo = { name: string; size: number };
+export type JarInfo = { name: string; size: number; disabled?: boolean };
 export type UploadedFile = { filename: string; data: Buffer };
 export type JarFile = { name: string; data: Uint8Array };
 
@@ -44,7 +44,11 @@ function basename(path: string): string {
  * running (it reads the filesystem layer, not a live process). Returns an
  * empty list if the directory doesn't exist yet.
  */
-export async function listJars(id: string, dir: string): Promise<JarInfo[]> {
+export async function listJars(
+  id: string,
+  dir: string,
+  includeDisabled = false
+): Promise<JarInfo[]> {
   const { docker } = useDocker();
   const container = docker.getContainer(id);
 
@@ -65,6 +69,17 @@ export async function listJars(id: string, dir: string): Promise<JarInfo[]> {
       const name = basename(header.name);
       if (header.type === "file" && name.toLowerCase().endsWith(".jar")) {
         files.push({ name, size: header.size ?? 0 });
+      } else if (
+        includeDisabled &&
+        header.type === "file" &&
+        header.name.replace(/^\.\/+/, "") === `${dir}/${name}` &&
+        name.toLowerCase().endsWith(".jar.disabled")
+      ) {
+        files.push({
+          name: name.slice(0, -9),
+          size: header.size ?? 0,
+          disabled: true,
+        });
       }
       entry.on("end", next);
       entry.resume(); // drain; we only need the headers
@@ -274,12 +289,20 @@ export async function readJar(
  */
 export async function jarHashes(
   id: string,
-  dir: string
+  dir: string,
+  requireSuccess = false
 ): Promise<Record<string, string>> {
   // `sha1sum` output: "<hash>  <path>" per line. Missing dir → no output.
   const out = await runInVolume(
     id,
-    `cd /data/${dir} 2>/dev/null && sha1sum -- *.jar 2>/dev/null`
+    `if [ -d /data/${dir} ]; then
+  cd /data/${dir} || exit 1
+  for file in *.jar; do
+    [ -f "$file" ] || continue
+    sha1sum -- "$file" || exit 1
+  done
+fi`,
+    requireSuccess
   );
 
   const hashes: Record<string, string> = {};

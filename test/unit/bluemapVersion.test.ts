@@ -18,7 +18,10 @@ vi.mock(
   () => import("../../shared/utils/voiceChat")
 );
 
-import { resolveBluemapVersion } from "../../server/utils/minecraft/bluemapVersion";
+import {
+  listBluemapVersions,
+  resolveBluemapVersion,
+} from "../../server/utils/minecraft/bluemapVersion";
 import { buildServerSpec } from "../../server/utils/serverSpec";
 import { removeModrinthProject } from "../../shared/utils/modrinthProjects";
 
@@ -139,6 +142,104 @@ describe("BlueMap Java compatibility", () => {
     expect(data.MODRINTH_PROJECTS).toBe("chunky,bluemap:5.12-mc1.20-6-forge");
   });
 
+  it("lists only Java-compatible builds in newest-first order with Minecraft versions", async () => {
+    mocks.findCompatibleVersions.mockResolvedValue([
+      {
+        id: "list-new",
+        version_number: "5.12-forge",
+        game_versions: ["1.20.1"],
+      },
+      {
+        id: "list-old",
+        version_number: "5.3-forge",
+        game_versions: ["1.20.1", "1.20.2"],
+      },
+    ]);
+    mocks.downloadVersionJar.mockImplementation(async (version) => ({
+      data: jar({
+        "Mod.class": classFile(version.id === "list-new" ? 65 : 61),
+      }),
+    }));
+    expect(await listBluemapVersions("forge", "1.20.1", 17)).toEqual({
+      versions: [
+        {
+          id: "list-old",
+          version: "5.3-forge",
+          gameVersions: ["1.20.1", "1.20.2"],
+        },
+      ],
+      truncated: false,
+    });
+    expect(
+      (await listBluemapVersions("forge", "1.20.1", 21)).versions.map(
+        (item) => item.version
+      )
+    ).toEqual(["5.12-forge", "5.3-forge"]);
+  });
+
+  it("validates a CurseForge pin using the chosen pack loader and game version", async () => {
+    mocks.findCompatibleVersions.mockResolvedValue([
+      { id: "pack-version", version_number: "5.3-forge-1.20" },
+    ]);
+    mocks.downloadVersionJar.mockResolvedValue({
+      data: jar({ "Mod.class": classFile(61) }),
+    });
+
+    await resolveBluemapVersion(
+      config({
+        type: "AUTO_CURSEFORGE",
+        VERSION: null,
+        BLUEMAP_LOADER: "forge",
+        BLUEMAP_GAME_VERSION: "1.20.1",
+        MODRINTH_PROJECTS: "bluemap:5.3-forge-1.20",
+      })
+    );
+    expect(mocks.findCompatibleVersions).toHaveBeenCalledWith(
+      "bluemap",
+      "forge",
+      "1.20.1"
+    );
+  });
+
+  it("preserves a compatible pinned build outside the newest 20", async () => {
+    mocks.findCompatibleVersions.mockResolvedValue(
+      Array.from({ length: 22 }, (_, index) => ({
+        id: `pinned-test-${index}`,
+        version_number: `release-${index}`,
+        game_versions: ["1.20.1"],
+      }))
+    );
+    mocks.downloadVersionJar.mockResolvedValue({
+      data: jar({ "Mod.class": classFile(61) }),
+    });
+    const result = await listBluemapVersions(
+      "forge",
+      "1.20.1",
+      17,
+      "release-21"
+    );
+    expect(result.truncated).toBe(true);
+    expect(result.versions).toHaveLength(21);
+    expect(result.versions.at(-1)?.version).toBe("release-21");
+  });
+
+  it("passes creation exclusions to the CurseForge container", async () => {
+    vi.stubGlobal("useRuntimeConfig", () => ({ docker: {}, rcon: {} }));
+    vi.stubGlobal("useSecrets", () => ({ getAll: async () => ({}) }));
+    const spec = await buildServerSpec(
+      config({
+        type: "AUTO_CURSEFORGE",
+        VERSION: null,
+        BLUEMAP: false,
+        MODRINTH_PROJECTS: null,
+        CF_EXCLUDE_MODS: "12345,example-mod",
+      })
+    );
+    expect(spec.env.CF_EXCLUDE_MODS).toBe("12345,example-mod");
+    expect(JSON.parse(spec.labels["mcsm.config"]!).CF_EXCLUDE_MODS).toBe(
+      spec.env.CF_EXCLUDE_MODS
+    );
+  });
   it("requires a pin if the modpack loader or Minecraft version is unknown", async () => {
     vi.stubGlobal(
       "createError",

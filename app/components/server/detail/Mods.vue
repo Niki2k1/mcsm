@@ -38,6 +38,34 @@
             </div>
             <div class="flex flex-wrap items-center gap-3">
               <UButton
+                v-if="isCurseForge"
+                color="neutral"
+                variant="soft"
+                size="sm"
+                :loading="scanningClientMods"
+                @click="scanClientMods"
+              >
+                Check client-only mods
+              </UButton>
+              <UButton
+                v-if="clientOnlyNames.length"
+                color="warning"
+                variant="soft"
+                size="sm"
+                @click="selectedJars = clientOnlyNames"
+              >
+                Select {{ clientOnlyNames.length }} client-only
+              </UButton>
+              <UButton
+                v-if="canDisableSelection"
+                color="warning"
+                variant="soft"
+                size="sm"
+                @click="disableOpen = true"
+              >
+                Disable selected
+              </UButton>
+              <UButton
                 v-if="selectedJars.length"
                 icon="i-heroicons-trash-20-solid"
                 color="error"
@@ -84,6 +112,12 @@
         </template>
 
         <div class="space-y-5">
+          <UAlert
+            v-if="isCurseForge && clientMods"
+            color="info"
+            variant="soft"
+            :description="`Checked ${clientMods.length} installed modpack mods. Modrinth metadata can be incomplete or incorrect; review results before disabling. Unknown mods are not selected automatically.`"
+          />
           <!-- Upload drop zone -->
           <UFileUpload
             v-model="uploadFiles"
@@ -134,11 +168,12 @@
             <div class="flex flex-col gap-2">
               <div
                 v-for="jar in filteredJars"
-                :key="jar.name"
+                :key="`${jar.name}:${jar.disabled ? 'disabled' : 'enabled'}`"
                 class="flex items-center gap-4 rounded-lg ring-2 ring-transparent hover:ring-primary/50 cursor-pointer transition-all duration-150 px-4 py-2 bg-elevated/50"
-                @click="toggleJarSelection(jar.name)"
+                @click="!jar.disabled && toggleJarSelection(jar.name)"
               >
                 <UCheckbox
+                  :disabled="jar.disabled"
                   :model-value="selectedJars.includes(jar.name)"
                   :aria-label="`Select ${jar.name}`"
                   @update:model-value="toggleJarSelection(jar.name)"
@@ -152,8 +187,32 @@
                   <p class="text-sm font-medium font-mono truncate">
                     {{ jar.name }}
                   </p>
+                  <UBadge v-if="jar.disabled" color="warning" variant="soft">
+                    disabled
+                  </UBadge>
                   <UBadge
-                    v-if="updateFor(jar.name)"
+                    v-else-if="clientModFor(jar.name)?.clientOnly"
+                    color="warning"
+                    variant="soft"
+                  >
+                    client-only (Modrinth)
+                  </UBadge>
+                  <UBadge
+                    v-else-if="clientModFor(jar.name)?.serverSide === 'unknown'"
+                    color="neutral"
+                    variant="soft"
+                  >
+                    side unknown
+                  </UBadge>
+                  <UBadge
+                    v-else-if="clientModFor(jar.name)"
+                    color="neutral"
+                    variant="soft"
+                  >
+                    modpack
+                  </UBadge>
+                  <UBadge
+                    v-if="!jar.disabled && updateFor(jar.name)"
                     color="warning"
                     variant="soft"
                     size="sm"
@@ -162,7 +221,9 @@
                     Update: {{ updateFor(jar.name)!.latestVersion }}
                   </UBadge>
                   <UBadge
-                    v-else-if="projectInfoFor(jar.name)?.managed"
+                    v-else-if="
+                      !jar.disabled && projectInfoFor(jar.name)?.managed
+                    "
                     color="neutral"
                     variant="soft"
                     size="sm"
@@ -175,7 +236,17 @@
                   {{ formatSize(jar.size) }}
                 </div>
                 <div class="w-16 flex justify-end">
+                  <UButton
+                    v-if="jar.disabled"
+                    size="xs"
+                    variant="soft"
+                    :loading="changingClientMods"
+                    @click.stop="changeClientMods([jar.name], 'enable')"
+                  >
+                    Restore
+                  </UButton>
                   <UDropdownMenu
+                    v-else
                     :items="jarMenuItems(jar)"
                     :ui="{ content: 'w-48' }"
                   >
@@ -214,6 +285,32 @@
         </div>
       </UCard>
     </template>
+
+    <UModal
+      v-model:open="disableOpen"
+      title="Disable selected modpack mods"
+      :description="`Disable ${selectedJars.length} selected mods? Review Modrinth's classifications first; mistakes can break the server. Mods are renamed rather than deleted, so they can be restored. An itzg image with disabled-file support is required; pack updates may install new filenames.`"
+    >
+      <template #body>
+        <ul class="text-sm font-mono text-muted space-y-1">
+          <li v-for="name in selectedJars" :key="name">{{ name }}</li>
+        </ul>
+      </template>
+      <template #footer>
+        <div class="flex justify-end gap-2 w-full">
+          <UButton color="neutral" variant="ghost" @click="disableOpen = false">
+            Cancel
+          </UButton>
+          <UButton
+            color="warning"
+            :loading="changingClientMods"
+            @click="changeClientMods(selectedJars, 'disable')"
+          >
+            Disable selected
+          </UButton>
+        </div>
+      </template>
+    </UModal>
 
     <!-- Single jar delete confirmation -->
     <UModal
@@ -281,7 +378,13 @@
 import type { DropdownMenuItem } from "@nuxt/ui";
 import { errorMessage } from "~/utils/errors";
 
-type JarInfo = { name: string; size: number };
+type JarInfo = { name: string; size: number; disabled?: boolean };
+type ClientMod = {
+  name: string;
+  project: string | null;
+  clientOnly: boolean;
+  serverSide: "required" | "optional" | "unsupported" | "unknown";
+};
 
 const { id, server, refresh: refreshServer } = useServerDetail();
 const toast = useToast();
@@ -291,6 +394,9 @@ const toast = useToast();
 const SUPPORTED = ["PAPER", "FABRIC", "FORGE", "NEOFORGE", "AUTO_CURSEFORGE"];
 const supported = computed(() =>
   SUPPORTED.includes(server.value?.config?.type ?? "")
+);
+const isCurseForge = computed(
+  () => server.value?.config?.type === "AUTO_CURSEFORGE"
 );
 const kindLabel = computed(() =>
   server.value?.config?.type === "PAPER" ? "Plugins" : "Mods"
@@ -329,8 +435,10 @@ const selectedJars = ref<string[]>([]);
 
 const allJarsSelected = computed(
   () =>
-    filteredJars.value.length > 0 &&
-    selectedJars.value.length === filteredJars.value.length
+    filteredJars.value.some((jar) => !jar.disabled) &&
+    filteredJars.value
+      .filter((jar) => !jar.disabled)
+      .every((jar) => selectedJars.value.includes(jar.name))
 );
 
 function toggleJarSelection(name: string) {
@@ -342,7 +450,84 @@ function toggleJarSelection(name: string) {
 function toggleSelectAll() {
   selectedJars.value = allJarsSelected.value
     ? []
-    : filteredJars.value.map((jar) => jar.name);
+    : filteredJars.value.filter((jar) => !jar.disabled).map((jar) => jar.name);
+}
+
+// --- CurseForge client-only detection --------------------------------------------
+
+const clientMods = ref<ClientMod[] | null>(null);
+const scanningClientMods = ref(false);
+const changingClientMods = ref(false);
+const disableOpen = ref(false);
+const clientOnlyNames = computed(() =>
+  (clientMods.value ?? [])
+    .filter((mod) => mod.clientOnly)
+    .map((mod) => mod.name)
+);
+const canDisableSelection = computed(
+  () =>
+    isCurseForge.value &&
+    selectedJars.value.length > 0 &&
+    selectedJars.value.every((name) =>
+      clientMods.value?.some((mod) => mod.name === name)
+    )
+);
+function clientModFor(name: string) {
+  return clientMods.value?.find((mod) => mod.name === name);
+}
+async function scanClientMods() {
+  scanningClientMods.value = true;
+  try {
+    clientMods.value = await $fetch<ClientMod[]>(
+      `/api/server/${id.value}/modrinth/client-mods`
+    );
+  } catch (error) {
+    clientMods.value = null;
+    toast.add({
+      title: "Client-only check failed",
+      description: errorMessage(error, "Could not check modpack mods."),
+      color: "error",
+    });
+  } finally {
+    scanningClientMods.value = false;
+  }
+}
+async function changeClientMods(names: string[], action: "disable" | "enable") {
+  changingClientMods.value = true;
+  try {
+    await $fetch(`/api/server/${id.value}/modrinth/client-mods`, {
+      method: "POST",
+      body: { names, action },
+    });
+    disableOpen.value = false;
+    selectedJars.value = [];
+    clientMods.value = null;
+    await refreshJars();
+    if (restartAfter.value && server.value?.running) {
+      await $fetch(`/api/server/${id.value}/restart`, { method: "POST" });
+      await refreshServer();
+    }
+    toast.add({
+      title: `${names.length} mod${names.length === 1 ? "" : "s"} ${action === "disable" ? "disabled" : "restored"}`,
+      description: "The change takes effect on the next server start.",
+      color: "success",
+    });
+  } catch (error) {
+    disableOpen.value = false;
+    selectedJars.value = [];
+    clientMods.value = null;
+    await refreshJars();
+    toast.add({
+      title: "Could not change mods",
+      description: errorMessage(
+        error,
+        "Some mods may already have changed or a restart may have failed; check the list."
+      ),
+      color: "error",
+    });
+  } finally {
+    changingClientMods.value = false;
+  }
 }
 
 // --- Upload ----------------------------------------------------------------------
@@ -604,6 +789,7 @@ function formatSize(bytes: number) {
 
 watch(id, () => {
   selectedJars.value = [];
+  clientMods.value = null;
   uploadFiles.value = [];
   modrinthOpen.value = false;
   refreshJars();

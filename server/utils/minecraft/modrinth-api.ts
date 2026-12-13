@@ -57,6 +57,8 @@ export type ModrinthVersion = {
   version_number: string;
   files: ModrinthVersionFile[];
   dependencies: ModrinthDependency[];
+  game_versions?: string[];
+  loaders?: string[];
 };
 
 export type ModrinthProject = {
@@ -64,6 +66,7 @@ export type ModrinthProject = {
   slug: string;
   title: string;
   icon_url: string | null;
+  server_side?: "required" | "optional" | "unsupported" | "unknown";
 };
 
 // ---------------------------------------------------------------------------
@@ -239,6 +242,20 @@ export async function getProject(idOrSlug: string): Promise<ModrinthProject> {
   );
 }
 
+/** Fetch project metadata in bounded batches to keep query URLs manageable. */
+export async function getProjects(ids: string[]): Promise<ModrinthProject[]> {
+  const projects: ModrinthProject[] = [];
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 50) {
+    projects.push(
+      ...(await modrinthFetch<ModrinthProject[]>("/projects", {
+        query: { ids: JSON.stringify(unique.slice(i, i + 50)) },
+      }))
+    );
+  }
+  return projects;
+}
+
 /**
  * Recursively resolve a version's *required* dependencies into installable
  * versions. Cycle-guarded and depth-limited; optional dependencies are
@@ -325,11 +342,18 @@ export async function checkUpdates(
 export async function identifyHashes(
   sha1s: string[]
 ): Promise<Record<string, ModrinthVersion>> {
-  if (!sha1s.length) return {};
-  return modrinthFetch<Record<string, ModrinthVersion>>("/version_files", {
-    method: "POST",
-    body: { hashes: sha1s, algorithm: "sha1" },
-  });
+  const found: Record<string, ModrinthVersion> = {};
+  const unique = [...new Set(sha1s)];
+  for (let i = 0; i < unique.length; i += 100) {
+    Object.assign(
+      found,
+      await modrinthFetch<Record<string, ModrinthVersion>>("/version_files", {
+        method: "POST",
+        body: { hashes: unique.slice(i, i + 100), algorithm: "sha1" },
+      })
+    );
+  }
+  return found;
 }
 
 // ---------------------------------------------------------------------------
