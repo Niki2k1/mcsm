@@ -546,11 +546,7 @@
 import type { DropdownMenuItem } from "@nuxt/ui";
 import { parseModrinthProjects } from "#shared/utils/modrinthProjects";
 import { errorMessage } from "~/utils/errors";
-import {
-  applyModSettings,
-  modSettingsConflict,
-  readModSettings,
-} from "~/utils/modSettings";
+import { modSettingsConflict, readModSettings } from "~/utils/modSettings";
 
 type JarInfo = { name: string; size: number; disabled?: boolean };
 type ClientMod = {
@@ -712,16 +708,19 @@ async function saveModSettings() {
     return;
   savingSettings.value = true;
   try {
-    await $fetch(`/api/server/${id.value}`, {
+    await $fetch(`/api/server/${id.value}/mod-settings`, {
       method: "PUT",
-      body: applyModSettings(
-        { ...defaultCreateForm(), ...config },
-        {
+      body: {
+        type: config.type,
+        original: {
           projects: originalProjects.value,
           exclusions: originalExclusions.value,
         },
-        { projects: modrinthProjects.value, exclusions: excludedMods.value }
-      ),
+        draft: {
+          projects: modrinthProjects.value,
+          exclusions: excludedMods.value,
+        },
+      },
     });
     originalProjects.value = modrinthProjects.value;
     originalExclusions.value = excludedMods.value;

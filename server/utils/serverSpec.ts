@@ -284,7 +284,7 @@ export async function assignVoicePort(
 export async function recreateServer(
   event: H3Event | undefined,
   serverId: string,
-  data: ServerConfig,
+  data: ServerConfig | ((current: ServerConfig | null) => ServerConfig),
   activityDetail: string,
   action: ActivityAction = "edited",
   volumeSource?: string,
@@ -293,6 +293,7 @@ export async function recreateServer(
   const { getServer, removeServer, provisionServer } = useDocker(event);
 
   const existing = await getServer(serverId);
+  if (typeof data === "function") data = data(existing.config);
   data = await assignVoicePort(event, data, {
     excludeId: existing.id,
     previous: existing.config?.voicePort,
@@ -304,7 +305,21 @@ export async function recreateServer(
   const name = existing.containerName || spec.name;
   const volume = existing.volume || spec.volume;
 
-  await removeServer(serverId, { removeVolume: false });
+  try {
+    await removeServer(existing.containerId, { removeVolume: false });
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "statusCode" in error &&
+      (error.statusCode === 404 || error.statusCode === 409)
+    )
+      throw createError({
+        statusCode: 409,
+        statusMessage: "Server changed while saving; refresh and try again",
+      });
+    throw error;
+  }
 
   const container = await provisionServer({
     name,

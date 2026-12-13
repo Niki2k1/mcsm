@@ -41,7 +41,7 @@ describe("mod installation settings", () => {
     const draft = { projects: "", exclusions: "123" };
     expect(modSettingsConflict(current, original, draft)).toBe(false);
     expect(applyModSettings(current, original, draft)).toMatchObject({
-      MODRINTH_PROJECTS: null,
+      MODRINTH_PROJECTS: "",
       CF_EXCLUDE_MODS: "123,456",
     });
   });
