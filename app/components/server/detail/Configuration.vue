@@ -457,24 +457,12 @@
         <div>
           <h3 class="font-semibold">Advanced</h3>
           <p class="text-sm text-muted">
-            Mod/plugin installs and raw server.properties overrides.
+            Plugin installs and raw server.properties overrides.
           </p>
         </div>
       </template>
 
       <div class="space-y-4">
-        <UFormField
-          label="Modrinth Projects"
-          name="MODRINTH_PROJECTS"
-          help="Comma-separated Modrinth project slugs to install as mods/plugins (requires a modded server type)."
-        >
-          <UInput
-            v-model="modrinthProjects"
-            placeholder="fabric-api, lithium, sodium"
-            class="w-full max-w-lg font-mono"
-          />
-        </UFormField>
-
         <UFormField
           v-if="form.type === 'PAPER'"
           label="Spigot Resources"
@@ -699,7 +687,6 @@ type NullableKey =
   | "SEED"
   | "ICON"
   | "TZ"
-  | "MODRINTH_PROJECTS"
   | "SPIGET_RESOURCES"
   | "CUSTOM_SERVER_PROPERTIES";
 
@@ -729,7 +716,6 @@ const resourcePack = computed({
     form.value.RESOURCE_PACK_SHA1 = null;
   },
 });
-const modrinthProjects = nullableField("MODRINTH_PROJECTS");
 const spigetResources = nullableField("SPIGET_RESOURCES");
 const customProperties = nullableField("CUSTOM_SERVER_PROPERTIES");
 

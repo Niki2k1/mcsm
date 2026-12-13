@@ -1,5 +1,66 @@
 <template>
   <div class="space-y-6">
+    <UCard v-if="server?.config">
+      <template #header>
+        <div>
+          <h3 class="font-semibold">Automatic mod installation</h3>
+          <p class="text-sm text-muted">
+            Saving recreates the container and restarts the server. World data
+            is kept.
+          </p>
+        </div>
+      </template>
+      <div class="space-y-4">
+        <UFormField
+          label="Modrinth Projects"
+          help="Comma-separated project slugs or slug:version entries to install as mods/plugins. A compatible server type is required."
+        >
+          <UInput
+            v-model="modrinthProjects"
+            :disabled="savingSettings"
+            placeholder="fabric-api, lithium, bluemap:5.3"
+            class="w-full font-mono"
+          />
+        </UFormField>
+        <UFormField
+          v-if="isCurseForge"
+          label="Excluded CurseForge mods"
+          help="Comma-separated CurseForge project slugs or IDs. Exclusions do not cover files bundled in overrides. Existing files may remain until the pack is force-synchronized; use the mod list below to disable installed modpack files."
+        >
+          <UInput
+            v-model="excludedMods"
+            :disabled="savingSettings"
+            :maxlength="8192"
+            placeholder="sodium, 123456"
+            class="w-full font-mono"
+          />
+        </UFormField>
+        <UAlert
+          v-if="settingsConflict"
+          color="warning"
+          variant="soft"
+          description="These settings changed elsewhere while you were editing. Discard your changes and review the current values before saving."
+        />
+        <div v-if="settingsDirty" class="flex flex-wrap gap-2">
+          <UButton
+            color="neutral"
+            variant="ghost"
+            :disabled="savingSettings"
+            @click="resetModSettings"
+          >
+            Discard
+          </UButton>
+          <UButton
+            :loading="savingSettings"
+            :disabled="settingsConflict"
+            @click="saveModSettings"
+          >
+            Save & Apply
+          </UButton>
+        </div>
+      </div>
+    </UCard>
+
     <!-- Unsupported server type -->
     <UCard v-if="!supported">
       <div class="text-sm text-muted py-10 text-center space-y-2">
@@ -377,6 +438,11 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from "@nuxt/ui";
 import { errorMessage } from "~/utils/errors";
+import {
+  applyModSettings,
+  modSettingsConflict,
+  readModSettings,
+} from "~/utils/modSettings";
 
 type JarInfo = { name: string; size: number; disabled?: boolean };
 type ClientMod = {
@@ -401,6 +467,102 @@ const isCurseForge = computed(
 const kindLabel = computed(() =>
   server.value?.config?.type === "PAPER" ? "Plugins" : "Mods"
 );
+
+const modrinthProjects = ref("");
+const excludedMods = ref("");
+const originalProjects = ref("");
+const originalExclusions = ref("");
+const savingSettings = ref(false);
+const projectsDirty = computed(
+  () => modrinthProjects.value !== originalProjects.value
+);
+const exclusionsDirty = computed(
+  () => isCurseForge.value && excludedMods.value !== originalExclusions.value
+);
+const settingsDirty = computed(
+  () => projectsDirty.value || exclusionsDirty.value
+);
+const settingsConflict = computed(() => {
+  const config = server.value?.config;
+  if (!config) return false;
+  return modSettingsConflict(
+    config,
+    { projects: originalProjects.value, exclusions: originalExclusions.value },
+    { projects: modrinthProjects.value, exclusions: excludedMods.value }
+  );
+});
+function resetModSettings() {
+  const settings = readModSettings(server.value?.config);
+  modrinthProjects.value = settings.projects;
+  excludedMods.value = settings.exclusions;
+  originalProjects.value = modrinthProjects.value;
+  originalExclusions.value = excludedMods.value;
+}
+watch(
+  [
+    () => server.value?.config?.MODRINTH_PROJECTS,
+    () => server.value?.config?.CF_EXCLUDE_MODS,
+  ],
+  ([projects, exclusions]) => {
+    if (!projectsDirty.value) {
+      modrinthProjects.value = projects ?? "";
+      originalProjects.value = modrinthProjects.value;
+    }
+    if (!exclusionsDirty.value) {
+      excludedMods.value = exclusions ?? "";
+      originalExclusions.value = excludedMods.value;
+    }
+  },
+  { immediate: true }
+);
+watch(
+  () => server.value?.id,
+  (current, previous) => {
+    if (previous && current && current !== previous) resetModSettings();
+  }
+);
+function confirmLeaveModSettings() {
+  if (!settingsDirty.value) return true;
+  return confirm("You have unsaved mod installation settings. Leave anyway?");
+}
+onBeforeRouteLeave(confirmLeaveModSettings);
+onBeforeRouteUpdate((to, from) =>
+  to.params.id !== from.params.id ? confirmLeaveModSettings() : true
+);
+async function saveModSettings() {
+  const config = server.value?.config;
+  if (!config || !settingsDirty.value || settingsConflict.value) return;
+  savingSettings.value = true;
+  try {
+    await $fetch(`/api/server/${id.value}`, {
+      method: "PUT",
+      body: applyModSettings(
+        { ...defaultCreateForm(), ...config },
+        {
+          projects: originalProjects.value,
+          exclusions: originalExclusions.value,
+        },
+        { projects: modrinthProjects.value, exclusions: excludedMods.value }
+      ),
+    });
+    originalProjects.value = modrinthProjects.value;
+    originalExclusions.value = excludedMods.value;
+    toast.add({
+      title: "Mod installation settings saved",
+      description: "The container was recreated with the new configuration.",
+      color: "success",
+    });
+    await Promise.all([refreshServer(), refreshNuxtData("servers")]);
+  } catch (error) {
+    toast.add({
+      title: "Could not save mod installation settings",
+      description: errorMessage(error, "Failed to save the configuration."),
+      color: "error",
+    });
+  } finally {
+    savingSettings.value = false;
+  }
+}
 
 const integrationHint = computed(() => {
   const base =
